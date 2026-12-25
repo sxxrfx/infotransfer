@@ -131,7 +131,7 @@ pub struct Core {
 
 pub struct Options {
     pub folder: PathBuf,
-    /// Where `voice.bin` and `words.bin` are.
+    /// Where the voice and `words.bin` are.
     pub voice: PathBuf,
     /// Settings of the first version, copied once when there are none yet.
     pub first_version: Option<PathBuf>,

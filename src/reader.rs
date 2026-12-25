@@ -6,7 +6,7 @@ use crate::player::{First, Output, Queue};
 use crate::settings::Settings;
 use crate::speaker::Speaker;
 use crate::text::{Gap, Part, length16};
-use crate::voice::RATE;
+use crate::voice::{RATE, hurry};
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -344,6 +344,7 @@ struct Worker {
 
 impl Worker {
     fn run(&mut self, inbox: &Receiver<Order>) {
+        hurry();
         loop {
             let busy = self.session.is_some() || self.running;
             let wait = match () {
@@ -511,6 +512,7 @@ impl Worker {
         let queue = self.queue.clone();
         let (output, started) = std::thread::scope(|scope| {
             let starting = scope.spawn(move || {
+                hurry();
                 let started = output.start(&queue);
                 if started.is_err() {
                     output.stop();

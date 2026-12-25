@@ -3,12 +3,13 @@
 use crate::settings::Settings;
 use crate::sound::{Breath, Tone, audible, fade_edges};
 use crate::text::{Part, Reader};
-use crate::voice::{RATE, STEP, Voice};
+use crate::voice::{RATE, STEP, Voice, hurry};
 use crate::words::Words;
 use std::ffi::c_void;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
+use std::{fs, io};
 
 pub struct Spoken {
     pub samples: Vec<f32>,
@@ -31,17 +32,48 @@ unsafe extern "C" {
     fn compression_decode_buffer(out: *mut u8, room: usize, packed: *const u8, size: usize, scratch: *mut c_void, kind: u32) -> usize;
 }
 
-/// The app holds its files compressed with Apple's LZFSE; `data/` holds them plain.
-fn unpacked(file: Vec<u8>) -> Vec<u8> {
+/// The app holds its files compressed with Apple's LZFSE, the voice in parts
+/// of this size that are opened side by side.
+const PART: usize = 2 << 20;
+
+fn unpack(file: &[u8], out: &mut [u8]) -> usize {
     const LZFSE: u32 = 0x801;
+    // SAFETY: the call reads `file` and writes at most `out.len()` bytes.
+    unsafe { compression_decode_buffer(out.as_mut_ptr(), out.len(), file.as_ptr(), file.len(), null_mut(), LZFSE) }
+}
+
+fn read_words(folder: &Path) -> io::Result<Vec<u8>> {
+    let file = fs::read(folder.join("words.bin"))?;
     if !file.starts_with(b"bvx") {
-        return file;
+        return Ok(file);
     }
     let mut out = vec![0; file.len() * 2];
-    // SAFETY: the call reads `file` and writes at most `out.len()` bytes.
-    let size = unsafe { compression_decode_buffer(out.as_mut_ptr(), out.len(), file.as_ptr(), file.len(), null_mut(), LZFSE) };
+    let size = unpack(&file, &mut out);
     out.truncate(size);
-    out
+    Ok(out)
+}
+
+fn read_voice(folder: &Path) -> io::Result<Vec<u8>> {
+    let parts: Vec<PathBuf> = (0..10).map(|i| folder.join(format!("voice.{i}"))).take_while(|part| part.exists()).collect();
+    if parts.is_empty() {
+        return fs::read(folder.join("voice.bin"));
+    }
+    let mut out = vec![0; parts.len() * PART];
+    let sizes = std::thread::scope(|scope| {
+        let reading: Vec<_> = parts
+            .iter()
+            .zip(out.chunks_mut(PART))
+            .map(|(part, out)| {
+                scope.spawn(move || {
+                    hurry();
+                    Ok(unpack(&fs::read(part)?, out))
+                })
+            })
+            .collect();
+        reading.into_iter().map(|part| part.join().unwrap()).collect::<io::Result<Vec<usize>>>()
+    })?;
+    out.truncate(sizes.iter().sum());
+    Ok(out)
 }
 
 /// The voice "Heart".
@@ -52,7 +84,7 @@ pub struct Heart {
 }
 
 impl Heart {
-    /// `folder` holds `voice.bin` and `words.bin`.
+    /// `folder` holds the voice and `words.bin`.
     pub fn new(folder: PathBuf) -> Self {
         Heart { folder, awake: None, tone: None }
     }
@@ -63,10 +95,16 @@ impl Speaker for Heart {
         if self.awake.is_none() {
             let missing = |_| "The voice is missing from the app. Please copy InfoTransfer to this Mac again.".to_string();
             let damaged = || "The voice file is damaged. Please copy InfoTransfer to this Mac again.".to_string();
-            let read = |name| std::fs::read(self.folder.join(name)).map(unpacked).map_err(missing);
-            let (voice, words) = (read("voice.bin")?, read("words.bin")?);
-            let voice = Voice::new(&voice).ok_or_else(damaged)?;
-            self.awake = Some((voice, Words::new(&words).ok_or_else(damaged)?));
+            let folder = &self.folder;
+            let (voice, words) = std::thread::scope(|scope| {
+                let words = scope.spawn(|| {
+                    hurry();
+                    Words::new(&read_words(folder).map_err(missing)?).ok_or_else(damaged)
+                });
+                let voice = read_voice(folder).map_err(missing).and_then(|file| Voice::new(&file).ok_or_else(damaged));
+                (voice, words.join().unwrap())
+            });
+            self.awake = Some((voice?, words?));
         }
         Ok(())
     }

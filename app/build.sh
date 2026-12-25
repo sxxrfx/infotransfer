@@ -15,9 +15,12 @@ cp target/release/infotransfer "$app/Contents/MacOS/InfoTransfer"
 strip -x "$app/Contents/MacOS/"* "$app/Contents/Helpers/"*
 cp app/Info.plist "$app/Contents/Info.plist"
 cp NOTICE "$app/Contents/Resources/"
-for file in voice words; do
-  compression_tool -encode -a lzfse -i data/$file.bin -o "$app/Contents/Resources/$file.bin"
+# Four parts of the voice open sooner than one.
+split -b 2m -d -a 1 data/voice.bin target/voice.
+for file in data/words.bin target/voice.?; do
+  compression_tool -encode -a lzfse -i $file -o "$app/Contents/Resources/$(basename $file)"
 done
+rm target/voice.?
 [ -f app/icon.icns ] && cp app/icon.icns "$app/Contents/Resources/"
 codesign --force --sign - "$app/Contents/MacOS/Sight" "$app/Contents/Helpers/InfoTransfer"
 codesign --force --sign - "$app"

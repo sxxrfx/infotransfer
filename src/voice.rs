@@ -14,6 +14,18 @@ pub const LONGEST: usize = 510;
 const FRAME: usize = 300;
 const HARMONICS: f32 = 64.0;
 
+/// Asks macOS for a fast core at once: someone is waiting for this thread.
+pub fn hurry() {
+    const USER_INTERACTIVE: u32 = 0x21;
+    unsafe extern "C" {
+        fn pthread_set_qos_class_self_np(class: u32, priority: i32) -> i32;
+    }
+    // SAFETY: a plain call about the thread it is made on.
+    unsafe {
+        pthread_set_qos_class_self_np(USER_INTERACTIVE, 0);
+    }
+}
+
 pub struct Voice {
     weights: HashMap<String, Weight>,
     wide: Spectrum,
@@ -23,6 +35,40 @@ struct Weight {
     /// The first dimension: the kernel size for convolutions.
     first: usize,
     values: Vec<f32>,
+}
+
+/// A weight as it is in the file.
+struct Packed<'a> {
+    name: String,
+    kind: u8,
+    first: usize,
+    scale: &'a [u8],
+    bytes: &'a [u8],
+}
+
+impl Packed<'_> {
+    fn open(self) -> (String, Weight) {
+        let floats = |bytes: &[u8]| -> Vec<f32> { bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect() };
+        let scale = floats(self.scale);
+        let values = match self.kind {
+            0 => floats(self.bytes),
+            1 => {
+                let mut values = Vec::with_capacity(self.bytes.len());
+                for (row, s) in self.bytes.chunks((self.bytes.len() / scale.len().max(1)).max(1)).zip(scale) {
+                    values.extend(row.iter().map(|v| *v as i8 as f32 * s));
+                }
+                values
+            }
+            _ => {
+                let mut values = Vec::with_capacity(self.bytes.len());
+                for row in self.bytes.chunks(scale.len().max(1)) {
+                    values.extend(row.iter().zip(&scale).map(|(v, s)| *v as i8 as f32 * s));
+                }
+                values
+            }
+        };
+        (self.name, Weight { first: self.first, values })
+    }
 }
 
 pub struct Speech {
@@ -41,10 +87,7 @@ impl Voice {
             Some(head)
         };
         let number = |bytes: &[u8]| u32::from_le_bytes(bytes.try_into().unwrap()) as usize;
-        let floats = |bytes: &[u8]| -> Vec<f32> {
-            bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
-        };
-        let mut weights = HashMap::new();
+        let mut packed = Vec::new();
         for _ in 0..number(take(4)?) {
             let length = take(1)?[0] as usize;
             let name = String::from_utf8(take(length)?.to_vec()).ok()?;
@@ -52,25 +95,37 @@ impl Voice {
             let shape: Vec<usize> = take(dimensions as usize * 4)?.chunks(4).map(number).collect();
             let (first, last) = (*shape.first()?, *shape.last()?);
             let size = shape.iter().try_fold(1usize, |a, b| a.checked_mul(*b))?;
-            let values = match kind {
-                0 => floats(take(size.checked_mul(4)?)?),
-                1 => {
-                    let scale = floats(take(first * 4)?);
-                    let row = size / first.max(1);
-                    let packed = take(size)?.chunks(row.max(1)).zip(scale);
-                    packed.flat_map(|(row, s)| row.iter().map(move |v| *v as i8 as f32 * s)).collect()
-                }
-                _ => {
-                    let scale = floats(take(last * 4)?);
-                    let mut values = vec![0.0; size];
-                    for (out, row) in values.chunks_mut(last.max(1)).zip(take(size)?.chunks(last.max(1))) {
-                        out.iter_mut().zip(row).zip(&scale).for_each(|((o, v), s)| *o = *v as i8 as f32 * s);
-                    }
-                    values
-                }
+            let (scales, bytes) = match kind {
+                0 => (0, size.checked_mul(4)?),
+                1 => (first, size),
+                _ => (last, size),
             };
-            weights.insert(name, Weight { first, values });
+            packed.push(Packed { name, kind, first, scale: take(scales * 4)?, bytes: take(bytes)? });
         }
+        // The same amount of work for each of four threads.
+        let share = file.len() / 4;
+        let mut shares: Vec<Vec<Packed>> = vec![vec![]];
+        let mut size = 0;
+        for one in packed {
+            if size > share {
+                shares.push(vec![]);
+                size = 0;
+            }
+            size += one.bytes.len();
+            shares.last_mut()?.push(one);
+        }
+        let weights = std::thread::scope(|scope| {
+            let unpacking: Vec<_> = shares
+                .into_iter()
+                .map(|share| {
+                    scope.spawn(|| {
+                        hurry();
+                        share.into_iter().map(Packed::open).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            unpacking.into_iter().flat_map(|share| share.join().unwrap()).collect()
+        });
         Some(Self { weights, wide: Spectrum::new(600, 150), fine: Spectrum::new(150, 75) })
     }
 
@@ -119,7 +174,10 @@ impl Voice {
             lstm(x, get("w"), get("r"), get("b"), way == "b")
         };
         std::thread::scope(|scope| {
-            let forward = scope.spawn(|| run("f"));
+            let forward = scope.spawn(|| {
+                hurry();
+                run("f")
+            });
             let backward = run("b");
             Rows::beside(&[&forward.join().unwrap(), &backward])
         })
