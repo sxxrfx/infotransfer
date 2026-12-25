@@ -59,6 +59,7 @@ pub type Changed = Arc<dyn Fn() + Send + Sync>;
 
 /// What is being read, or was read last, and the page it is part of.
 struct Scope {
+    /// Stays the same when another size of the text is read.
     id: u64,
     /// The reader's turn. After a stop there is another one, and nothing to come back to.
     turn: u64,
@@ -205,10 +206,11 @@ impl Core {
         let mut scope = Scope::new(request)?;
         let waited = Duration::from_secs_f64(request["waited"].as_f64().unwrap_or(0.0).clamp(0.0, 60.0));
         scope.turn = self.reader.read_since(Instant::now() - waited, scope.passage(scope.start), scope.start16(), None)?;
-        scope.id = now.as_ref().map_or(1, |now| now.id + 1);
-        let id = scope.id;
+        // Turns are never used twice, also not after a stop.
+        scope.id = scope.turn;
+        let answer = json!({ "reading": scope.id });
         *now = Some(scope);
-        Ok(json!({ "reading": id }))
+        Ok(answer)
     }
 
     /// The page around what is being read has been found.
@@ -607,6 +609,18 @@ mod tests {
         assert_eq!(core.run(&page)["late"], true, "a page is only taken once");
         core.run(&json!({"do": "stop"}));
         assert_eq!(core.run(&json!({"do": "less"}))["ok"], false);
+    }
+
+    #[test]
+    fn a_page_that_belongs_to_a_stopped_reading_is_late_for_the_next_one() {
+        let (core, _) = core("numbers");
+        let read = json!({"do": "read", "text": "Summer", "size": "paragraph"});
+        let first = core.run(&read)["reading"].clone();
+        core.run(&json!({"do": "stop"}));
+        let second = core.run(&read)["reading"].clone();
+        let around = |reading: &Value| core.run(&json!({"do": "around", "reading": reading, "text": PAGE, "heads": [0, 41], "at": 41}));
+        assert_eq!(around(&first)["late"], true);
+        assert!(around(&second)["sizes"].is_array());
     }
 
     #[test]
