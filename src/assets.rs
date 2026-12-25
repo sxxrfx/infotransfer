@@ -129,6 +129,16 @@ impl AssetPaths {
                 .all(|name| self.speech.join(name).is_file())
     }
 
+    /// The third-party notices shipped with the app, present before any voice is downloaded.
+    pub fn notices(&self) -> PathBuf {
+        self.library
+            .ancestors()
+            .skip(1)
+            .map(|directory| directory.join("SPEECH-NOTICES.txt"))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| self.speech.join("PROVENANCE.txt"))
+    }
+
     pub fn verify_active_assets(&self) -> Result<()> {
         let entries = manifest(self.model);
         let expected = entries
@@ -426,6 +436,20 @@ fn generate_lexicon(directory: &Path, dialect: &str) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn notices_ship_with_the_app_and_need_no_download() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = AssetPaths {
+            model: SpeechModel::Paradee,
+            speech: root.path().join("speech"),
+            library: root.path().join("Resources/runtime/libonnxruntime.dylib"),
+        };
+        assert_eq!(paths.notices(), root.path().join("speech/PROVENANCE.txt"));
+        fs::create_dir_all(root.path().join("Resources")).unwrap();
+        let shipped = root.path().join("Resources/SPEECH-NOTICES.txt");
+        fs::write(&shipped, "notices").unwrap();
+        assert_eq!(paths.notices(), shipped);
+    }
     #[test]
     fn an_interrupted_install_restores_the_previous_voice() {
         let root = tempfile::tempdir().unwrap();

@@ -115,7 +115,7 @@ impl Desktop {
                                         .text_size(px(11.25))
                                         .line_height(px(15.))
                                         .italic()
-                                        .text_color(rgb(TEXT).opacity(0.4))
+                                        .text_color(rgb(TEXT).opacity(0.6))
                                         .child(descriptor.info),
                                 ),
                         )
@@ -160,7 +160,7 @@ impl Desktop {
                     .bg(rgb(if snapshot.model_ready {
                         0x22c55e
                     } else {
-                        0x808080
+                        NEUTRAL
                     })),
             )
             .child(format!(
@@ -226,6 +226,6 @@ impl Desktop {
             .line_height(px(15.))
             .text_color(rgb(TEXT).opacity(0.6))
             .child(trigger)
-            .child("v0.1.0")
+            .child(format!("v{}", update::current_version()))
     }
 }

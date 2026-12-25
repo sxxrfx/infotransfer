@@ -92,7 +92,6 @@ def main():
             ('vendor/onnxruntime/LICENSE', 'ONNXRUNTIME-LICENSE'),
             ('resources/SPEECH-NOTICES.txt', 'SPEECH-NOTICES.txt'),
             ('assets/icons/LICENSE', 'LUCIDE-LICENSE'),
-            ('vendor/sonic/LICENSE', 'SONIC-LICENSE'),
             ('assets/AppIcon.icns', 'AppIcon.icns'),
         ]:
             shutil.copy2(ROOT / source, resources / name)

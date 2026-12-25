@@ -44,6 +44,15 @@ const BG: u32 = 0x1c2026;
 const BORDER: u32 = 0x3a424d;
 const TEXT: u32 = 0xf2f4f7;
 const ACCENT: u32 = 0x5ec8b8;
+/// Fills behind white: switches, slider tracks and hovered buttons.
+const ACCENT_FILL: u32 = 0x2f9e8f;
+/// The current sidebar tab, dark enough for `TEXT` on top.
+const ACCENT_DEEP: u32 = 0x24786d;
+/// Section headings and the meter while a selection is being captured.
+const MUTED: u32 = 0x9aa4b0;
+/// Always used with an opacity, to lift or outline a surface.
+const NEUTRAL: u32 = 0x808080;
+const WARNING: u32 = 0xf1a718;
 fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> AppButton {
     let id = id.into();
     let label = label.into();
@@ -58,7 +67,7 @@ fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> AppButton
         .rounded_lg()
         .border_1()
         .border_color(rgb(BORDER))
-        .bg(rgb(0x808080).opacity(0.1))
+        .bg(rgb(NEUTRAL).opacity(0.1))
         .text_size(px(13.125))
         .font_weight(gpui::FontWeight::MEDIUM)
         .line_height(px(18.75))
@@ -93,7 +102,7 @@ fn tool_button(
         .bg(if active {
             rgb(ACCENT).opacity(0.2)
         } else {
-            rgb(0x808080).opacity(0.1)
+            rgb(NEUTRAL).opacity(0.1)
         })
         .text_color(if active {
             rgb(ACCENT)
@@ -141,7 +150,7 @@ fn section(label: &str) -> Stateful<Div> {
         .text_size(px(13.))
         .line_height(px(20.))
         .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(rgb(0x9aa4b0))
+        .text_color(rgb(MUTED))
         .child(label.to_owned())
 }
 
@@ -150,7 +159,7 @@ fn group() -> Div {
         .border_1()
         .border_color(rgb(BORDER))
         .rounded(px(16.))
-        .bg(rgb(0x808080).opacity(0.13))
+        .bg(rgb(NEUTRAL).opacity(0.13))
 }
 fn view_pointer(window: &Window) -> Option<*mut c_void> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
@@ -288,9 +297,29 @@ struct Desktop {
     last_phase: Phase,
     last_ready: bool,
     last_notice: Option<String>,
+    last_run: u64,
+    /// The latest message, kept in settings after the popup's copy has gone.
+    message: Option<String>,
+    login_item: Option<native::LoginItem>,
+    /// The last download or repair finished with every file in place.
+    voices_checked: bool,
     update: UpdateState,
     update_announced: Option<String>,
     last_update_check: Option<std::time::Instant>,
+}
+/// Messages that end in an ellipsis describe something still going on.
+fn in_progress(message: &str) -> bool {
+    message.ends_with('…')
+}
+/// The message settings shows next. The popup's copy expires within seconds, before anyone
+/// told to "open settings for details" can get there, so settings keeps it until the next
+/// reading. `fresh` is a notice that has just appeared.
+fn kept_message(kept: Option<String>, fresh: Option<&str>, new_run: bool) -> Option<String> {
+    match fresh {
+        Some(notice) if !in_progress(notice) => Some(notice.into()),
+        _ if new_run => None,
+        _ => kept,
+    }
 }
 struct DownloadProgress {
     model: SpeechModel,
@@ -401,6 +430,10 @@ impl Desktop {
             last_phase: Phase::Idle,
             last_ready: false,
             last_notice: None,
+            last_run: 0,
+            message: None,
+            login_item: None,
+            voices_checked: false,
             update: UpdateState::Idle,
             update_announced: None,
             last_update_check: None,
@@ -433,6 +466,16 @@ impl Desktop {
     }
     fn synchronize(&mut self, cx: &mut Context<Self>) {
         let snapshot = self.reader.snapshot();
+        let run = snapshot.run.as_ref().map_or(self.last_run, |run| run.id);
+        self.message = kept_message(
+            self.message.take(),
+            snapshot
+                .notice
+                .as_deref()
+                .filter(|notice| self.last_notice.as_deref() != Some(notice)),
+            run != self.last_run,
+        );
+        self.last_run = run;
         if snapshot.phase != self.last_phase
             || snapshot.model_ready != self.last_ready
             || snapshot.notice != self.last_notice
@@ -643,6 +686,17 @@ impl Desktop {
                 window.focus_prev(cx);
             }
             19 => {
+                if self.login_item.is_some() {
+                    self.login_item = Some(native::login_item());
+                }
+                if native::ax_trusted()
+                    && self
+                        .message
+                        .as_ref()
+                        .is_some_and(|message| message.contains("Accessibility"))
+                {
+                    self.message = None;
+                }
                 if !native::configure_activation(self.settings.activation_key)
                     && native::ax_trusted()
                 {
@@ -707,7 +761,10 @@ impl Desktop {
             UiEvent::DownloadFinished(result) => {
                 self.downloading = None;
                 match result {
-                    Ok(()) => self.reader.retry_load(),
+                    Ok(()) => {
+                        self.voices_checked = true;
+                        self.reader.retry_load();
+                    }
                     Err(error) => self.reader.notice(error),
                 }
                 cx.notify();
@@ -907,6 +964,8 @@ impl Desktop {
             }
             return;
         }
+        self.message = None;
+        self.voices_checked = false;
         self.downloading = Some(DownloadProgress {
             model: paths.model,
             done: 0,
@@ -1066,4 +1125,24 @@ pub fn run() {
             cx.activate(true);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kept_message;
+
+    #[test]
+    fn settings_keeps_a_message_until_the_next_reading() {
+        let shown = kept_message(None, Some("Voice setup failed"), false);
+        assert_eq!(shown.as_deref(), Some("Voice setup failed"));
+        // The popup's copy expired.
+        let shown = kept_message(shown, None, false);
+        assert_eq!(shown.as_deref(), Some("Voice setup failed"));
+        let shown = kept_message(shown, Some("Switching audio output…"), false);
+        assert_eq!(shown.as_deref(), Some("Voice setup failed"));
+        assert_eq!(kept_message(shown, None, true), None);
+        // A reading that fails at once reports its own cause.
+        let shown = kept_message(None, Some("Nothing to read in this selection"), true);
+        assert_eq!(shown.as_deref(), Some("Nothing to read in this selection"));
+    }
 }

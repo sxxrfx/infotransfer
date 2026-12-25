@@ -103,7 +103,7 @@ impl RenderOnce for AppCard {
         });
         let hovered = state.read(cx).hovered && !self.selected;
         let pressed = state.read(cx).pressed && !self.selected;
-        let neutral: Hsla = rgb(0x808080).opacity(0.2).into();
+        let neutral: Hsla = rgb(NEUTRAL).opacity(0.2).into();
         let target = Visual {
             shadow: if hovered { 0.1 } else { 0. },
             scale: if pressed {

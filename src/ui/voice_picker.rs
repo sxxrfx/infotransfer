@@ -61,7 +61,7 @@ fn download_progress(id: usize, fraction: f32, scale: f32, cx: &App) -> AnyEleme
         .w_full()
         .h(px(5.625 * scale))
         .rounded_full()
-        .bg(rgb(0x808080).opacity(0.2))
+        .bg(rgb(NEUTRAL).opacity(0.2))
         .overflow_hidden()
         .child(fill)
         .into_any_element()
@@ -76,7 +76,7 @@ impl Render for RatingTip {
             .rounded_lg()
             .bg(rgb(BG))
             .border_1()
-            .border_color(rgb(0x808080).opacity(0.8))
+            .border_color(rgb(NEUTRAL).opacity(0.8))
             .shadow_lg()
             .text_color(rgb(TEXT))
             .font_family(".SystemUIFont")
@@ -137,7 +137,7 @@ fn indicator(
                             .w(px(60. * scale * fill.clamp(0., 1.)))
                             .h_full()
                             .rounded_full()
-                            .bg(rgb(0x5ec8b8)),
+                            .bg(rgb(ACCENT)),
                     )
                 }),
         )
@@ -202,7 +202,7 @@ impl Desktop {
             .bg(rgb(BG))
             .rounded(px(7.5))
             .border_1()
-            .border_color(rgb(0x808080).opacity(0.8))
+            .border_color(rgb(NEUTRAL).opacity(0.8))
             .overflow_hidden()
             .shadow_lg()
             .occlude()
@@ -274,7 +274,7 @@ impl Desktop {
                 })
                 .when(self.voice_menu_cursor == index, |view| {
                     view.aria_active_descendant()
-                        .when(!selected, |view| view.bg(rgb(0x808080).opacity(0.1)))
+                        .when(!selected, |view| view.bg(rgb(NEUTRAL).opacity(0.1)))
                 })
                 .w_full()
                 .border_0()
@@ -415,14 +415,14 @@ impl Desktop {
             .border_color(if self.search_focused {
                 rgb(ACCENT)
             } else {
-                rgb(0x808080).opacity(0.4)
+                rgb(NEUTRAL).opacity(0.4)
             })
-            .bg(rgb(0x808080).opacity(0.1))
+            .bg(rgb(NEUTRAL).opacity(0.1))
             .flex()
             .items_center()
             .px_3()
             .gap_2()
-            .child(Icon::Search.element(15.).text_color(rgb(TEXT).opacity(0.4)))
+            .child(Icon::Search.element(15.).text_color(rgb(TEXT).opacity(0.6)))
             .child(
                 canvas(
                     move |bounds, window, _| {
@@ -463,7 +463,10 @@ impl Desktop {
                     .text_size(px(13.125))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(TEXT).opacity(0.6))
-                    .child(format!("{} voices", ids.len())),
+                    .child(match ids.len() {
+                        1 => "1 voice".into(),
+                        count => format!("{count} voices"),
+                    }),
             )
             .child(
                 div()
@@ -657,10 +660,10 @@ impl Desktop {
                             .px(p(11.25))
                             .py(p(3.75))
                             .bg(rgb(ACCENT))
-                            .text_color(rgb(TEXT))
+                            .text_color(rgb(BG))
                             .text_size(p(11.25))
                             .line_height(p(15.))
-                            .child(Icon::Check.element(11.25 * scale).text_color(rgb(TEXT)))
+                            .child(Icon::Check.element(11.25 * scale).text_color(rgb(BG)))
                             .child(div().ml(p(3.75)).child("Selected")),
                     )
                 });
@@ -776,7 +779,7 @@ impl Desktop {
                             .justify_between()
                             .text_size(p(11.25))
                             .line_height(p(15.))
-                            .text_color(rgb(TEXT).opacity(0.5))
+                            .text_color(rgb(TEXT).opacity(0.6))
                             .child(if fraction >= 1. {
                                 "Preparing voices…".into()
                             } else {
@@ -809,7 +812,7 @@ impl Desktop {
                         .child(identity)
                         .child(ratings),
                 )
-                .child(div().h(p(1.)).bg(rgb(0x808080).opacity(0.2)))
+                .child(div().h(p(1.)).bg(rgb(NEUTRAL).opacity(0.2)))
                 .child(
                     div()
                         .h(p(18.75))
@@ -822,7 +825,7 @@ impl Desktop {
                             div()
                                 .text_size(p(11.25))
                                 .line_height(p(15.))
-                                .text_color(rgb(TEXT).opacity(0.5))
+                                .text_color(rgb(TEXT).opacity(0.6))
                                 .child(model_name),
                         )
                         .children(footer_action),

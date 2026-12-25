@@ -90,7 +90,15 @@ impl Render for Player {
 
 /// The popup is small and read at a glance, so each cause gets a short plain message.
 fn notice_label(notice: &str) -> &'static str {
-    const LABELS: [(&str, &str); 11] = [
+    const LABELS: [(&str, &str); 19] = [
+        ("skipped", "Part of the text was skipped"),
+        ("is available. Install", "Update available in settings"),
+        ("Download canceled", "Download canceled"),
+        ("Another voice download", "Another download is running"),
+        ("Voice setup failed", "Voice download failed"),
+        ("Repair voices", "Repair voices in settings"),
+        ("Keyboard monitoring", "Relaunch to use the read key"),
+        ("settings.json.bak", "Some settings were reset"),
         ("No text selected", "No text selected"),
         ("Protected", "Protected field"),
         ("Accessibility", "Allow Accessibility in settings"),
@@ -149,7 +157,7 @@ pub(super) fn visual(
         let bar = div()
             .w(px(2.))
             .rounded(px(1.))
-            .bg(if arming { rgb(0x8a96a3) } else { rgb(0x5ec8b8) })
+            .bg(if arming { rgb(MUTED) } else { rgb(ACCENT) })
             .opacity(if arming { 0.35 } else { 1. });
         let element = if arming && !reduced {
             let delay = [0., 75., 150., 225., 300., 225., 150., 75., 0.][index] / 900.;
@@ -195,7 +203,7 @@ pub(super) fn visual(
     } else if notice.is_some() {
         Icon::Voices
             .element(12.)
-            .text_color(rgb(0xf1a718))
+            .text_color(rgb(WARNING))
             .into_any_element()
     } else {
         div().into_any_element()
@@ -237,7 +245,7 @@ pub(super) fn visual(
             pill.child(div().absolute().left(px(14.)).top(px(8.)).child(leading))
         })
         .when(!working && notice.is_some(), |pill| {
-            pill.child(Icon::Voices.element(12.).text_color(rgb(0xf1a718)))
+            pill.child(Icon::Voices.element(12.).text_color(rgb(WARNING)))
         })
         .child(center);
     let width = if working {
@@ -258,4 +266,54 @@ pub(super) fn visual(
         .justify_center()
         .child(card)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_notices_name_their_cause_and_fit_the_popup() {
+        for (notice, label) in [
+            (
+                "Part of the selection was skipped. Speech generation failed",
+                "Part of the text was skipped",
+            ),
+            (
+                "InfoTransfer 0.3.0 is available. Install it in Settings → About.",
+                "Update available in settings",
+            ),
+            ("Download canceled", "Download canceled"),
+            (
+                "Download Heart in Voices before reading",
+                "Download this voice first",
+            ),
+            (
+                "Voice setup failed: timed out. Check your connection and disk space, then retry.",
+                "Voice download failed",
+            ),
+            (
+                "Speech assets failed verification. Repair voices in settings.",
+                "Repair voices in settings",
+            ),
+            (
+                "Reset speed that could not be loaded. A copy is in settings.json.bak.",
+                "Some settings were reset",
+            ),
+            (
+                "Allow Accessibility access to read selections. Read clipboard remains available.",
+                "Allow Accessibility in settings",
+            ),
+            (
+                "Selection unavailable. Copy the text, then choose Read clipboard.",
+                "Copy text, then Read clipboard",
+            ),
+            ("Clipboard contains no text", "Clipboard has no text"),
+            ("Something new", "Open settings for details"),
+        ] {
+            assert_eq!(notice_label(notice), label, "{notice}");
+            // The popup is at most 250 px wide: 46 px of padding, then 6.2 px a letter.
+            assert!(label.chars().count() <= 32, "{label}");
+        }
+    }
 }

@@ -527,9 +527,55 @@ fn word(text: &str, shouted: bool) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-fn contraction(text: &str) -> Option<String> {
+/// Whether the words after `'s` or `'d` make it "has" or "had", as in "it's been" and
+/// "I'd seen", rather than "is" or "would".
+fn perfect(following: &str, participles: &[&str]) -> bool {
+    following
+        .split_whitespace()
+        .map(|word| word.trim_end_matches(|ch: char| !ch.is_alphanumeric()))
+        .find(|word| {
+            ![
+                "already", "also", "always", "ever", "just", "never", "not", "only", "recently",
+            ]
+            .contains(word)
+        })
+        .is_some_and(|word| participles.contains(&word))
+}
+/// Expands a contraction. `following` is the text after it, which decides `'s` and `'d`.
+fn contraction(text: &str, following: &str) -> Option<String> {
     let text = text.trim_matches('\'');
     let lower = text.to_ascii_lowercase();
+    if let Some(base) = lower.strip_suffix("'s")
+        && [
+            "it", "that", "there", "here", "what", "who", "where", "how", "he", "she",
+        ]
+        .contains(&base)
+        && perfect(following, &["been", "become", "got", "had", "happened"])
+    {
+        return Some(format!("{base} has"));
+    }
+    if let Some(base) = lower.strip_suffix("'d")
+        && !base.is_empty()
+        && (following.trim_start().starts_with("better ")
+            || perfect(
+                following,
+                &[
+                    "been",
+                    "done",
+                    "forgotten",
+                    "given",
+                    "gone",
+                    "got",
+                    "had",
+                    "known",
+                    "seen",
+                    "taken",
+                    "written",
+                ],
+            ))
+    {
+        return Some(format!("{} had", if base == "i" { "I" } else { base }));
+    }
     let special = match lower.as_str() {
         "i'am" | "i'm" => Some("I am"),
         "can't" => Some("cannot"),
@@ -1139,7 +1185,8 @@ fn render(text: &str, replacements: &[WordReplacement]) -> Result<String> {
                     .next()
                     .unwrap_or("");
                 let shouted = capitals(before) || capitals(after);
-                output.push(contraction(token).unwrap_or_else(|| word(token, shouted)));
+                let following = &text[offset + end..];
+                output.push(contraction(token, following).unwrap_or_else(|| word(token, shouted)));
             }
             offset += end;
             continue;
@@ -1620,6 +1667,26 @@ mod tests {
                 expected,
                 "{input}"
             );
+        }
+    }
+    #[test]
+    fn contractions_before_a_participle_expand_to_has_or_had() {
+        for (input, expected) in [
+            ("It's been fixed.", "it has been fixed."),
+            ("it’s never been faster", "it has never been faster"),
+            ("What's happened here?", "what has happened here?"),
+            ("she's got it", "she has got it"),
+            ("You'd better save.", "you had better save."),
+            ("I'd already seen it", "I had already seen it"),
+            ("they'd gone", "they had gone"),
+            // These keep the usual reading.
+            ("it's done", "it is done"),
+            ("it's not ready", "it is not ready"),
+            ("I'd just like tea", "I would just like tea"),
+            ("we'd become slower", "we would become slower"),
+            ("that's better", "that is better"),
+        ] {
+            assert_eq!(prepare(input, &[]).unwrap(), expected, "{input}");
         }
     }
     #[test]

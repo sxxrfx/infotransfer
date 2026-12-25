@@ -137,8 +137,20 @@ pub fn playback_state(paused: bool, active: bool, can_stop: bool) {
 pub fn ax_trusted() -> bool {
     unsafe { it_native_ax_trusted() != 0 }
 }
-pub fn open_at_login() -> bool {
-    unsafe { it_native_open_at_login() != 0 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginItem {
+    Off,
+    On,
+    /// Turned on here, but macOS waits for approval in System Settings.
+    NeedsApproval,
+}
+/// Takes a few milliseconds, so keep the answer instead of asking while drawing.
+pub fn login_item() -> LoginItem {
+    match unsafe { it_native_open_at_login() } {
+        1 => LoginItem::On,
+        2 => LoginItem::NeedsApproval,
+        _ => LoginItem::Off,
+    }
 }
 pub fn set_open_at_login(enabled: bool) -> bool {
     unsafe { it_native_set_open_at_login(enabled as i32) != 0 }

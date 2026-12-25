@@ -21,7 +21,7 @@ pub(super) fn panel(
             .rounded_lg()
             .border_1()
             .border_color(rgb(BORDER))
-            .bg(rgb(0x808080).opacity(0.1))
+            .bg(rgb(NEUTRAL).opacity(0.1))
             .text_size(px(13.125))
             .font_weight(gpui::FontWeight::MEDIUM)
             .line_height(px(18.75))

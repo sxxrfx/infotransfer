@@ -1,7 +1,5 @@
 fn main() {
     println!("cargo:rerun-if-changed=native/speech.c");
-    println!("cargo:rerun-if-changed=vendor/sonic/sonic.c");
-    println!("cargo:rerun-if-changed=vendor/sonic/sonic.h");
     println!("cargo:rerun-if-changed=native/metrics.c");
     println!("cargo:rerun-if-changed=native/macos.m");
     println!("cargo:rerun-if-changed=vendor/onnxruntime");
@@ -11,10 +9,6 @@ fn main() {
         .include("vendor/onnxruntime")
         .flag_if_supported("-std=c11")
         .compile("infotransfer_speech");
-    cc::Build::new()
-        .file("vendor/sonic/sonic.c")
-        .warnings(false)
-        .compile("infotransfer_tempo");
     if std::env::var_os("CARGO_FEATURE_DESKTOP").is_some() {
         cc::Build::new()
             .file("native/macos.m")

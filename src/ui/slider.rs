@@ -122,13 +122,13 @@ impl Desktop {
                     .w_full()
                     .h(px(7.5))
                     .rounded_lg()
-                    .bg(rgb(0x808080).opacity(0.2))
+                    .bg(rgb(NEUTRAL).opacity(0.2))
                     .child(
                         div()
                             .w(gpui::relative(progress))
                             .h_full()
                             .rounded_lg()
-                            .bg(rgb(0x2f9e8f)),
+                            .bg(rgb(ACCENT_FILL)),
                     ),
             )
             .child(

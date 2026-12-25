@@ -237,7 +237,15 @@ void it_native_playback_state(int paused, int active, int can_stop) {
     stopItem.enabled = can_stop;
 }
 int it_native_ax_trusted(void) { return AXIsProcessTrusted(); }
-int it_native_open_at_login(void) { return SMAppService.mainAppService.status == SMAppServiceStatusEnabled; }
+// 0 off, 1 on, 2 waiting for approval in System Settings. Asks a system service, which
+// takes milliseconds, so callers keep the answer.
+int it_native_open_at_login(void) {
+    switch (SMAppService.mainAppService.status) {
+        case SMAppServiceStatusEnabled: return 1;
+        case SMAppServiceStatusRequiresApproval: return 2;
+        default: return 0;
+    }
+}
 int it_native_set_open_at_login(int enabled) {
     NSError *error = nil;
     return enabled ? [SMAppService.mainAppService registerAndReturnError:&error]
@@ -431,7 +439,7 @@ void it_native_search_layout(void *view, double x, double y, double width, doubl
         searchField.font = [NSFont systemFontOfSize:13.125 weight:NSFontWeightRegular];
         searchField.textColor = [NSColor colorWithSRGBRed:251./255 green:251./255 blue:251./255 alpha:1];
         searchField.placeholderAttributedString = [[NSAttributedString alloc] initWithString:@"Search voices…" attributes:@{
-            NSForegroundColorAttributeName:[NSColor colorWithSRGBRed:251./255 green:251./255 blue:251./255 alpha:0.4],
+            NSForegroundColorAttributeName:[NSColor colorWithSRGBRed:251./255 green:251./255 blue:251./255 alpha:0.6],
             NSFontAttributeName:searchField.font
         }];
         searchField.delegate = menuTarget;

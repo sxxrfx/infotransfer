@@ -104,22 +104,22 @@ impl RenderOnce for AppButton {
             .unwrap_or_else(|| rgb(TEXT).into());
         let (hover_background, hover_border, hover_foreground) = match self.kind {
             Kind::Secondary => (
-                rgb(0x2f9e8f).opacity(0.3).into(),
+                rgb(ACCENT_FILL).opacity(0.3).into(),
                 rgb(ACCENT).into(),
                 foreground,
             ),
             Kind::Ghost => (
-                rgb(0x808080).opacity(0.1).into(),
+                rgb(NEUTRAL).opacity(0.1).into(),
                 rgb(ACCENT).into(),
                 foreground,
             ),
             Kind::Sidebar(true) => (background, border, foreground),
             Kind::Sidebar(false) | Kind::Toolbar(false) => {
-                (rgb(0x808080).opacity(0.2).into(), border, foreground)
+                (rgb(NEUTRAL).opacity(0.2).into(), border, foreground)
             }
             Kind::Toolbar(true) => (rgb(ACCENT).opacity(0.3).into(), border, foreground),
             Kind::Menu(true) => (background, border, foreground),
-            Kind::Menu(false) => (rgb(0x808080).opacity(0.1).into(), border, foreground),
+            Kind::Menu(false) => (rgb(NEUTRAL).opacity(0.1).into(), border, foreground),
             Kind::AccentGhost => (
                 rgb(ACCENT).opacity(0.1).into(),
                 rgb(ACCENT).into(),

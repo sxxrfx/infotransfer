@@ -1,5 +1,6 @@
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WordReplacement {
@@ -24,11 +25,9 @@ pub fn defaults() -> Vec<WordReplacement> {
 }
 pub fn validate(entries: &[WordReplacement]) -> Result<()> {
     ensure!(entries.len() <= 200, "Keep at most 200 word replacements");
-    let canonical: Vec<_> = entries
-        .iter()
-        .map(|entry| entry.word.replace(['’', '‘', 'ʼ', '＇'], "'"))
-        .collect();
-    for (index, entry) in entries.iter().enumerate() {
+    // Earlier spellings of each word, by lowercase form. This runs for every chunk read.
+    let mut seen: HashMap<String, Vec<(String, bool)>> = HashMap::with_capacity(entries.len());
+    for entry in entries {
         ensure!(
             !entry.word.is_empty()
                 && entry.word.chars().count() <= 64
@@ -42,19 +41,16 @@ pub fn validate(entries: &[WordReplacement]) -> Result<()> {
                 && !entry.replacement.chars().any(char::is_control),
             "Enter a spoken replacement, up to 200 characters"
         );
+        let word = entry.word.replace(['’', '‘', 'ʼ', '＇'], "'");
+        let spellings = seen.entry(word.to_lowercase()).or_default();
+        // Two entries may differ only by case when both ask for a case match.
         ensure!(
-            !entries[..index]
+            !spellings
                 .iter()
-                .enumerate()
-                .any(
-                    |(prior_index, prior)| if prior.match_case && entry.match_case {
-                        canonical[prior_index] == canonical[index]
-                    } else {
-                        canonical[prior_index].to_lowercase() == canonical[index].to_lowercase()
-                    }
-                ),
+                .any(|(prior, match_case)| !(*match_case && entry.match_case) || *prior == word),
             "A replacement for this word already exists"
         );
+        spellings.push((word, entry.match_case));
     }
     Ok(())
 }
@@ -198,6 +194,14 @@ mod tests {
         assert!(validate(&[entry("PR", "one", false), entry("pr", "two", true)]).is_err());
         assert!(validate(&[entry("", "one", false)]).is_err());
         assert!(validate(&[entry("two words", "one", false)]).is_err());
+    }
+    #[test]
+    fn words_differing_by_case_coexist_only_when_both_match_case() {
+        let us = entry("US", "United States", true);
+        assert!(validate(&[us.clone(), entry("us", "ourselves", true)]).is_ok());
+        assert!(validate(&[us.clone(), entry("US", "America", true)]).is_err());
+        assert!(validate(&[us.clone(), entry("us", "ourselves", false)]).is_err());
+        assert!(validate(&[entry("us", "ourselves", false), us]).is_err());
     }
     #[test]
     fn apostrophe_styles_share_the_same_user_replacement() {

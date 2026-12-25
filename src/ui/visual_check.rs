@@ -5,6 +5,7 @@ use infotransfer::activation::{ActivationKey, KeyPreference};
 enum Content {
     Shortcuts(ActivationKey),
     Player(Phase, Option<&'static str>),
+    Message(&'static str),
 }
 struct Probe(Content);
 impl Render for Probe {
@@ -17,6 +18,16 @@ impl Render for Probe {
                 .font_family(".SystemUIFont")
                 .p(px(20.))
                 .child(shortcuts::panel(key, KeyPreference::Auto, |_, _, _| {}))
+                .into_any_element(),
+            Content::Message(text) => div()
+                .size_full()
+                .bg(rgb(BG))
+                .text_color(rgb(TEXT))
+                .font_family(".SystemUIFont")
+                .child(settings_view::message_bar(
+                    text.into(),
+                    Some(button("dismiss", "Dismiss")),
+                ))
                 .into_any_element(),
             Content::Player(phase, notice) => {
                 let bars = [0.1, 0.4, 0.7, 0.3, 1., 0.85, 0.5, 0.2, 0.4].into();
@@ -60,6 +71,19 @@ pub(crate) fn capture_component_previews() -> anyhow::Result<()> {
             "player-empty",
             size(px(200.), px(28.)),
             Content::Player(Phase::Idle, Some("No text selected")),
+        ),
+        (
+            "player-longest-notice",
+            size(px(260.), px(28.)),
+            Content::Player(Phase::Idle, Some("Accessibility")),
+        ),
+        (
+            "settings-message",
+            size(px(530.), px(110.)),
+            Content::Message(
+                "Voice setup failed: the connection timed out. Check your connection and disk \
+                 space, then retry.",
+            ),
         ),
     ] {
         let window = cx.open_window(dimensions, |_, cx| cx.new(|_| Probe(content)))?;
