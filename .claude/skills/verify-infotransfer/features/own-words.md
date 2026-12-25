@@ -28,4 +28,6 @@ Preconditions:
 
 ## Gotchas
 
-- A field counts when the user leaves it. A value that cua-driver sets in a hidden window does not end the editing, so `drive.py` then adds the word with `say-as`.
+- Return in a field saves it, or goes to the other field when that one is empty. Leaving the field saves too.
+- `cua-driver set_value` counts as typing and leaving, so both fields set from outside add the word.
+- `it say-as <word> <say> instead=<other>` corrects how a word is written and keeps its place in the list.

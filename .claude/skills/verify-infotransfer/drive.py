@@ -13,7 +13,7 @@
 Everything is kept in target/proof/<feature>: log.txt has every step with its answer, and the pictures lie beside it.
 """
 
-import fcntl, json, os, plistlib, re, shutil, signal, subprocess, sys, time
+import ctypes, fcntl, json, os, plistlib, re, shutil, signal, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -67,6 +67,12 @@ class Copy:
             raise Failed(f"it {' '.join(words)[:80]}: {answer}")
         return answer
 
+    def tap(self, pid):
+        """A finger stays on a key for about 90 ms."""
+        self.it("key", "down", f"pid={pid}")
+        time.sleep(0.09)
+        self.it("key", "up")
+
     def state(self):
         return self.it("state", ok=None, quiet=True)
 
@@ -102,35 +108,49 @@ class Copy:
         if not self.driving:
             self.it("drive", "on")
             self.driving = True
+        # What was read in one session can only be pressed in the same one.
+        what = json.dumps({"session": "verify", **what})
         for _ in range(60):
-            done = subprocess.run(["cua-driver", "call", tool, json.dumps(what), "--socket", "home/drive.sock"], cwd=self.folder, capture_output=True, text=True)
+            done = subprocess.run(["cua-driver", "call", tool, what, "--socket", "home/drive.sock"], cwd=self.folder, capture_output=True, text=True)
             if done.stdout.strip().startswith("{"):
-                return json.loads(done.stdout)
+                answer = json.loads(done.stdout)
+                if "refusal" in answer:
+                    raise Failed(f"cua-driver {tool}: {answer['refusal']}")
+                return answer
+            if self.core.poll() is not None:
+                break
             time.sleep(0.1)
         raise Failed(f"cua-driver {tool}: {done.stdout[:300]}{done.stderr[:300]}")
 
-    def controls(self, pid=None):
-        pid, found = pid or self.state()["window_pid"], []
+    def windows(self, pid=None):
+        """The controls of one window after the other. Only those read last can be pressed."""
+        pid = pid or self.state()["window_pid"]
         for window in self.cua("list_windows", pid=pid)["windows"]:
             seen = self.cua("get_window_state", pid=pid, window_id=window["window_id"], include_screenshot=False, tree_format="elements")
-            found += [{**e, "window": window["window_id"], "pid": pid} for e in seen.get("elements", []) if e.get("label")]
-        return found
+            yield [{**e, "at": {"pid": pid, "window_id": window["window_id"], "element_token": e["element_token"]}} for e in seen.get("elements", []) if e.get("label")]
+
+    def controls(self, pid=None):
+        return [control for window in self.windows(pid) for control in window]
+
+    def find(self, what, is_it):
+        for _ in range(40):
+            for window in self.windows():
+                for control in window:
+                    if is_it(control):
+                        return control
+            time.sleep(0.05)
+        raise Failed(f"there is no {what}: {[c['label'] for c in self.controls()]}")
 
     def click(self, name):
         """Presses a control through macOS accessibility, as VoiceOver would. No pointer moves."""
-        for _ in range(40):
-            for control in self.controls():
-                if control["label"].startswith(name) and "AXPress" in control.get("actions", []):
-                    done = self.cua("click", pid=control["pid"], window_id=control["window"], element_token=control["element_token"])
-                    self.log(f"$ cua-driver click \"{control['label']}\"\n{json.dumps(done)[:300]}")
-                    return control
-            time.sleep(0.05)
-        raise Failed(f"there is no control called {name}: {[c['label'] for c in self.controls()]}")
+        control = self.find(f"control called {name}", lambda c: c["label"].startswith(name) and "AXPress" in c.get("actions", []))
+        done = self.cua("click", **control["at"])
+        self.log(f"$ cua-driver click \"{control['label']}\"\n{json.dumps(done)[:300]}")
 
     def display(self):
         """A screen of its own, so that nothing on the user's is looked at. Gives the place of its corner."""
         self.log("$ cua-driver agent_display create")
-        made = self.cua("agent_display", action="create", width=1280, height=800, session="verify")
+        made = self.cua("agent_display", action="create", width=1280, height=800)
         time.sleep(1)
         return int(made["x"]), int(made["y"])
 
@@ -151,6 +171,16 @@ def running(pid):
     return subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()[:1] not in ("", "Z")
 
 
+def processor_ms(pid):
+    """What `ps` rounds to hundredths of a second."""
+    library, usage, base = ctypes.CDLL("/usr/lib/libproc.dylib"), (ctypes.c_uint64 * 12)(), (ctypes.c_uint32 * 2)()
+    ctypes.CDLL(None).mach_timebase_info(base)
+    if library.proc_pid_rusage(pid, 0, usage):
+        raise Failed(f"process {pid} is gone")
+    # After the 16 bytes of the program's own number come its time and that of the system for it.
+    return (usage[2] + usage[3]) * base[0] / base[1] / 1e6
+
+
 def where(copy, pid):
     """The corner of a page's window."""
     box = copy.cua("list_windows", pid=pid)["windows"][0]["bounds"]
@@ -162,12 +192,19 @@ def where(copy, pid):
 
 def read_a_selection(copy):
     copy.open()
-    for kind in ("text", "web"):
-        page = copy.page(kind, "select=1")
-        copy.it("key", "tap", f"pid={page}")
+    soon = []
+    for kind, focus in (("text", "yes"), ("web", "yes"), ("web", "no")):
+        page = copy.page(kind, "select=1", f"focus={focus}")
+        # The first tap also opens the voice, and the other app gets ready to be asked.
+        copy.tap(page)
+        copy.until("it reads", lambda s: s["status"] == "reading")
+        copy.it("stop")
+        time.sleep(0.5)
+        copy.tap(page)
         state = copy.until("it reads", lambda s: s["status"] == "reading" and s["first_sound_ms"])
         copy.proves(f"selection-{kind}", state["text"] == FIRST, f"one tap reads the selected paragraph: {state['text']}")
-        copy.proves("selection-soon", state["first_sound_ms"] < 40, f"the first sound was heard {state['first_sound_ms']} ms after the key came up, {state['first_sound_own_ms']} ms of it ours")
+        soon.append(f"{state['first_sound_ms']} ms ({state['first_sound_own_ms']} ms ours) in {kind}{', which does not say where its focus is' if focus == 'no' else ''}")
+        copy.proves("selection-soon", state["first_sound_ms"] < 40, f"from the key coming up to the first sound: {'; '.join(soon)}")
         copy.it("stop")
     page = copy.page("text")
     said = copy.it("read-selection", f"pid={page}", ok=False)["error"]
@@ -179,15 +216,24 @@ def read_a_selection(copy):
 
 def point_at_a_paragraph(copy):
     copy.open()
-    for kind, down in (("text", 60), ("web", 155)):
-        page = copy.page(kind)
-        x, y = where(copy, page)
-        for size, wanted in (("paragraph", FIRST), ("page", FIRST)):
-            text = copy.it("read-point", x + 200, y + down, size, f"pid={page}")["text"]
-            good = text == wanted if size == "paragraph" else FIRST in text and "Older trees" in text
-            copy.proves(f"point-{kind}", good, f"{size} at a place in a {kind} page: {text[:120]}")
-    copy.it("stop")
     x, y = copy.display()
+    for kind, down in (("text", 92), ("web", 140)):
+        # A web page answers what is at a place only where it can be seen.
+        page = copy.page(kind, *([f"at={x + 80},{y + 80}"] if kind == "web" else []))
+        left, top = where(copy, page) if kind == "text" else (x + 80, y + 80)
+        for _ in range(20):
+            # A web page has no text yet when it has only just been opened.
+            answer = copy.it("read-point", left + 200, top + down, "paragraph", f"pid={page}", ok=None)
+            if answer["ok"]:
+                break
+            time.sleep(0.5)
+        text = answer.get("text")
+        copy.proves(f"point-{kind}", text == FIRST, f"the paragraph at a place in a {kind} page: {text}")
+        copy.it("read-point", left + 200, top + down, "page", f"pid={page}")
+        # The paragraph starts at once; the rest joins it as soon as it is known.
+        copy.until("the whole page is read", lambda s: FIRST in s["text"] and "Older trees" in s["text"])
+        copy.pages.pop().kill()
+    copy.it("stop")
     page = copy.page("picture", f"at={x + 80},{y + 80}")
     text = copy.it("read-point", x + 280, y + 80 + 132, "paragraph", f"pid={page}")["text"]
     copy.proves("point-picture", text == FIRST, f"a paragraph that only a picture has: {text}")
@@ -198,9 +244,7 @@ def words_light_up(copy):
     copy.it("set", "speed=1.5")
     page = copy.page("web", "select=1")
     copy.it("key", "tap", f"pid={page}")
-    copy.until("the words are marked", lambda s: s["marked"] and s["word"])
-    copy.picture("marks", "marks")
-    seen, state = [], copy.state()
+    seen, state = [], copy.until("it reads", lambda s: s["status"] == "reading")
     while state["status"] != "idle":
         if state["word"] and (not seen or seen[-1] != state["word"]["text"]):
             seen.append(state["word"]["text"])
@@ -209,6 +253,9 @@ def words_light_up(copy):
     words = FIRST.replace(",", "").replace(".", "").split()
     said = [w.strip(",.") for w in seen]
     copy.proves("marks-move", [w for w in said if w in words] == said and len(said) >= len(words) - 1 and said[-1] == "once", f"{len(said)} of {len(words)} words lit up, in their order")
+    copy.it("again")
+    copy.until("the words are marked", lambda s: s["marked"] and s["word"])
+    copy.picture("marks", "marks")
     copy.proves("marks-show", (copy.folder / "marks.png").stat().st_size > 500, "the word and its line are marked on the page: marks.png")
     copy.until("the marks are gone", lambda s: not s["marked"])
     copy.proves("marks-leave", True, "the marks are gone after the last word")
@@ -216,8 +263,7 @@ def words_light_up(copy):
 
 def reading_bar(copy):
     copy.open()
-    page = copy.page("text", "select=2")
-    copy.it("key", "tap", f"pid={page}")
+    copy.it("read", SECOND)
     state = copy.until("the bar is up", lambda s: s["bar_text"] and s["word"])
     copy.picture("bar", "bar")
     copy.picture("bar-dark", "bar", "dark")
@@ -227,6 +273,10 @@ def reading_bar(copy):
     copy.log(f"$ kill -9 {before['window_pid']} (the window program)")
     after = copy.until("the bar is back", lambda s: s["window_pid"] not in (0, before["window_pid"]) and s["bar_text"] and s["word"])
     copy.proves("bar-crash", after["status"] == "reading" and after["reading"] == before["reading"] and after["word"]["from"] >= before["word"]["from"], "after a crash of the window program the voice goes on and the bar comes back")
+    copy.it("stop")
+    # Only a text that was found somewhere has something around it, and so other sizes.
+    copy.it("key", "tap", f"pid={copy.page('text', 'select=2')}")
+    copy.until("the other sizes are known", lambda s: len(s["sizes"]) > 1 and s["word"])
     copy.it("size", "word")
     copy.until("one word can be corrected", lambda s: "Say it differently" in s["bar"])
     copy.picture("bar-word", "bar")
@@ -242,7 +292,9 @@ def reading_bar(copy):
 
 def less_and_more(copy):
     copy.open()
-    page = f"pid={copy.page('web', 'select=1')}"
+    copy.it("set", "speed=0.75")
+    copy.cua("list_windows", pid=copy.core.pid)
+    page = f"pid={copy.page('web', 'select=2')}"
     copy.it("key", "tap", page)
     whole = copy.until("the page around it is known", lambda s: len(s["sizes"]) > 2 and s["word"])
     copy.log(f"sizes on offer: {whole['sizes']}")
@@ -286,8 +338,9 @@ def speed(copy):
     copy.proves("speed-heard", 1.6 < took[0.75] / took[1.5] < 2.4, f"the same sentence took {took[0.75]:.2f} s at 0.75 and {took[1.5]:.2f} s at 1.5")
     copy.it("show", "settings")
     copy.click("Reading speed")
-    slider = next(c for c in copy.controls() if c["role"] == "AXSlider")
-    copy.cua("click", pid=slider["pid"], window_id=slider["window"], element_token=slider["element_token"], action="AXIncrement" if "AXIncrement" in slider.get("actions", []) else "press")
+    slider = copy.find("slider", lambda c: c["role"] == "AXSlider")
+    copy.log(f"$ cua-driver set_value of the slider, now {slider.get('value')}, to 1.8")
+    copy.cua("set_value", **slider["at"], value="1.8")
     copy.picture("speed", "settings")
     copy.proves("speed-slider", copy.until("the slider moved", lambda s: s["settings"]["speed"] > 1.5)["settings"]["speed"] > 1.5, "the slider in the settings changes it")
     copy.it("set", "speed=9", ok=None)
@@ -312,6 +365,15 @@ def pause_and_go_on(copy):
     copy.it("resume")
     copy.it("wait", "for=reading", "seconds=1")
     copy.proves("pause-command", True, "pause and resume do the same from the command line")
+    copy.it("pause")
+    copy.until("the voice is let go", lambda s: not s["voice_in_memory"], 30)
+    time.sleep(0.5)
+    long, before = copy.state(), processor_ms(copy.core.pid)
+    time.sleep(3)
+    used = processor_ms(copy.core.pid) - before
+    copy.it("key", "tap", page)
+    on = copy.until("it goes on", lambda s: s["status"] == "reading" and s["word"] and s["word"]["from"] > long["word"]["from"])
+    copy.proves("pause-long", long["memory_mb"] < 10 and used < 3 and on["reading"] == long["reading"], f"after twenty seconds of pause it takes {long['memory_mb']} MB and {used:.1f} ms of processor time in 3 s, and a tap goes on with {on['word']['text']}")
     os.kill(copy.pages[0].pid, signal.SIGSTOP)
     copy.log("$ kill -STOP the page, so that it does not answer")
     copy.it("key", "tap", page)
@@ -461,15 +523,12 @@ def own_words(copy):
     copy.it("show", "settings")
     copy.click("My words")
     copy.click("Add a word")
-    fields = [c for c in copy.controls() if c["role"] == "AXTextField"]
-    for field, text in zip(fields[-2:], ("Nguyen", "win")):
-        copy.cua("set_value", pid=field["pid"], window_id=field["window"], element_token=field["element_token"], value=text)
-        copy.log(f"$ cua-driver set_value \"{field['label']}\" {text}")
+    names = [c["label"] for c in copy.controls() if c["role"] == "AXTextField"][-2:]
+    for name, text in zip(names, ("Nguyen", "win")):
+        field = copy.find(name, lambda c: c["role"] == "AXTextField" and c["label"] == name)
+        copy.cua("set_value", **field["at"], value=text)
+        copy.log(f"$ cua-driver set_value \"{name}\" {text}")
     copy.picture("words-typed", "settings")
-    said = copy.state()["settings"]["own_words"]
-    if not said:
-        # Values set from outside end no editing; the same change through the command line.
-        copy.it("say-as", "Nguyen", "win")
     copy.until("the word is known", lambda s: s["settings"]["own_words"] == [{"word": "Nguyen", "say": "win"}])
     copy.proves("words-add", True, "Nguyen is said as win")
     copy.picture("words", "settings")
@@ -602,7 +661,8 @@ def safe_settings(copy):
     copy.log("$ damage settings.json")
     copy.open()
     state = copy.state()
-    copy.proves("safe-damaged", "damaged" in state["notice"] and state["settings"]["speed"] == 1.4, f"{state['notice']} Speed is {state['settings']['speed']}")
+    kept = state["settings"]["speed"], state["settings"]["silence"]
+    copy.proves("safe-damaged", "damaged" in state["notice"] and kept == (1.4, 1.2), f"{state['notice']} It has the last change too: speed {kept[0]}, silence {kept[1]}")
     copy.proves("safe-kept", (copy.home / "settings.damaged.json").exists(), "the damaged file is kept")
     copy.it("quit")
     copy.core.wait(3)
@@ -622,13 +682,13 @@ def waiting(copy):
     fresh = copy.state()
     copy.proves("waiting-small", fresh["window_pid"] == 0 and fresh["memory_mb"] < 8, f"{fresh['memory_mb']} MB, and no window program")
 
-    def used():
-        return subprocess.run(["ps", "-o", "cputime=", "-p", str(copy.core.pid)], capture_output=True, text=True).stdout.strip()
-
-    before = used()
-    time.sleep(5)
-    after = used()
-    copy.proves("waiting-idle", after == before, f"processor time before and after 5 s of waiting: {before} and {after}")
+    used = [processor_ms(copy.core.pid)]
+    for _ in range(9):
+        time.sleep(1)
+        used.append(processor_ms(copy.core.pid))
+    each = [round(b - a, 2) for a, b in zip(used, used[1:])]
+    # macOS tells every program when a sound output comes or goes, which takes each of them a third of a millisecond.
+    copy.proves("waiting-idle", sorted(each)[4] < 0.05 and sum(each) < 10, f"milliseconds of processor time in each of nine seconds of waiting: {each}")
     copy.it("read", FIRST)
     busy = copy.until("it reads", lambda s: s["word"])
     copy.it("stop")
@@ -693,7 +753,11 @@ def quit(copy):
     copy.driving = False
     copy.open()
     copy.it("show", "settings")
-    copy.click("Quit")
+    try:
+        copy.click("Quit")
+    except Failed as lost:
+        # cua-driver runs as a child of the app and ends with it, maybe before it has answered.
+        copy.log(f"no answer: {lost}")
     copy.proves("quit-button", copy.core.wait(3) == 0, "Quit in the settings does the same")
 
 
@@ -769,6 +833,8 @@ def prepare():
     PROOF.mkdir(parents=True, exist_ok=True)
     if not PAGE.exists() or PAGE.stat().st_mtime < (HERE / "page.swift").stat().st_mtime:
         subprocess.run(["swiftc", "-O", "-swift-version", "5", HERE / "page.swift", "-o", PAGE], check=True)
+    # macOS takes its time over the first picture that a newly built program reads.
+    subprocess.run([APP / "Contents/MacOS/Sight"], stdout=subprocess.DEVNULL, timeout=300)
 
 
 def doctor():

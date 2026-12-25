@@ -20,9 +20,10 @@ Preconditions:
 - `$D start` has printed the state of a copy that waits.
 - `$D page web` has printed the process number of a made-up page, `$P` below.
 - The page's window has its corner at 100 points from the left; `drive.py` asks cua-driver for the exact place.
+- A web page has to be on a display of its own, like the picture, because WebKit says what is at a place only where the page can be seen.
 
 - **Point.** Run `$D it read-point 300 <y> paragraph pid=$P`. The answer has the paragraph at that place as `text`.
-- **Ask for the page.** Run the same with `page`. The answer goes on to "Older trees flower first."
+- **Ask for the page.** Run the same with `page`. In a web page the paragraph starts at once, and `text` in `state` grows to the whole page a moment later.
 - **A picture.** Needs a display of its own, which `$D prove point-at-a-paragraph` makes and takes away again.
 - **All of it.** Run `$D prove point-at-a-paragraph`. The log and the pictures are in `target/proof/point-at-a-paragraph`.
 

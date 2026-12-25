@@ -23,10 +23,15 @@ if words.first == "copy" {
     exit(0)
 }
 
+/// Says it has the keyboard, as the window in front does, without taking the keyboard. A web page names its focus only then.
+final class Front: NSWindow {
+    override var isKeyWindow: Bool { option("focus") != "no" }
+}
+
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let size = CGSize(width: 900, height: 640), chosen = option("select").flatMap { Int($0) }
-let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: 100, y: 200), size: size), styleMask: words.first == "picture" ? [.borderless] : [.titled], backing: .buffered, defer: false)
+let window = Front(contentRect: CGRect(origin: CGPoint(x: 100, y: 200), size: size), styleMask: words.first == "picture" ? [.borderless] : [.titled], backing: .buffered, defer: false)
 // Only a window with a title can have the keyboard focus, and a selection counts only with it.
 window.title = "A made-up page"
 (window.ignoresMouseEvents, window.alphaValue, window.backgroundColor) = (true, 0, .white)
