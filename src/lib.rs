@@ -1,5 +1,10 @@
 pub mod math;
 pub mod numbers;
+pub mod player;
+pub mod reader;
+pub mod settings;
+pub mod sound;
+pub mod speaker;
 pub mod text;
 pub mod voice;
 pub mod words;
