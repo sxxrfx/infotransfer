@@ -438,14 +438,15 @@ def silence_between_paragraphs(copy):
     pauses = {}
     for silence in (0, 1.5):
         copy.it("set", f"silence={silence}", "speed=1.5")
-        copy.it("read", "Warm week.\n\nCold night.")
+        # The word after the silence is long, so that a busy Mac does not look only when it is over.
+        copy.it("read", "Warm week.\n\nUnfortunately cold nights.")
         copy.until("the second word", lambda s: s["word"] and s["word"]["text"].startswith("week"))
         start = time.monotonic()
-        copy.until("the second paragraph", lambda s: s["word"] and s["word"]["text"] == "Cold")
+        copy.until("the second paragraph", lambda s: s["word"] and s["word"]["text"] == "Unfortunately")
         pauses[silence] = time.monotonic() - start
         copy.it("stop")
     more = pauses[1.5] - pauses[0]
-    copy.proves("silence-length", 1.3 < more < 1.7, f"from \"week\" to \"Cold\" took {pauses[0]:.2f} s without silence and {pauses[1.5]:.2f} s with 1.5 s of it")
+    copy.proves("silence-length", 1.3 < more < 1.7, f"from \"week\" to \"Unfortunately\" took {pauses[0]:.2f} s without silence and {pauses[1.5]:.2f} s with 1.5 s of it")
     copy.it("show", "settings")
     copy.click("Wait:")
     copy.picture("silence", "settings")
