@@ -112,9 +112,10 @@ impl Store {
                 }
             }
             Err(e) => match backup() {
-                Some(settings) => (settings.tidy(), Some("Your settings file was missing, so the last good copy is in use.")),
+                Some(settings) if e.kind() == io::ErrorKind::NotFound => (settings.tidy(), Some("Your settings file was missing, so the last good copy is in use.")),
                 None if e.kind() == io::ErrorKind::NotFound => (Settings::default(), None),
-                None => (Settings::default(), Some("Your settings file could not be opened.")),
+                Some(settings) => (settings.tidy(), Some("Your settings file could not be opened, so the last good copy is in use.")),
+                None => (Settings::default(), Some("Your settings file could not be opened, so settings are back to normal. The old file is kept.")),
             },
         }
     }
@@ -126,12 +127,14 @@ impl Store {
         let bytes = serde_json::to_vec_pretty(settings)?;
         let (main, new) = (self.path("settings.json"), self.path("settings.new.json"));
         write_through(&new, &bytes)?;
-        if let Ok(old) = fs::read(&main)
-            && serde_json::from_slice::<Settings>(&old).is_ok()
-        {
-            let copy = self.path("settings.backup.new.json");
-            write_through(&copy, &old)?;
-            fs::rename(copy, self.path("settings.backup.json"))?;
+        match fs::read(&main) {
+            Ok(old) if serde_json::from_slice::<Settings>(&old).is_ok() => {
+                let copy = self.path("settings.backup.new.json");
+                write_through(&copy, &old)?;
+                fs::rename(copy, self.path("settings.backup.json"))?;
+            }
+            Err(e) if e.kind() != io::ErrorKind::NotFound => fs::rename(&main, self.path("settings.damaged.json"))?,
+            _ => {}
         }
         fs::rename(new, main)?;
         File::open(&self.folder)?.sync_all()
@@ -167,6 +170,8 @@ fn write_through(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
 
     fn folder(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("infotransfer-{name}-{}", std::process::id()));
@@ -216,6 +221,21 @@ mod tests {
         fs::create_dir_all(folder.join("settings.backup.new.json")).unwrap();
         assert!(store.save(&with_speed(2.0)).is_err());
         assert_eq!(store.load(), (with_speed(1.5), None));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_is_kept() {
+        let folder = folder("closed");
+        let store = Store::new(&folder);
+        store.save(&with_speed(1.5)).unwrap();
+        let shut = |name: &str, mode| fs::set_permissions(folder.join(name), Permissions::from_mode(mode)).unwrap();
+        shut("settings.json", 0o000);
+        assert_eq!(store.load().0, Settings::default());
+        store.save(&Settings::default()).unwrap();
+        shut("settings.damaged.json", 0o600);
+        let kept: Settings = serde_json::from_slice(&fs::read(folder.join("settings.damaged.json")).unwrap()).unwrap();
+        assert_eq!(kept, with_speed(1.5));
         fs::remove_dir_all(folder).unwrap();
     }
 
