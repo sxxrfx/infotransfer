@@ -16,7 +16,7 @@ changed=$(cd "$here/../../.." && git diff --stat "$since" -- $files)
 [ -z "$changed" ] || printf 'The code changed after the sync commit %s. Read "After a change" in SKILL.md.\n%s\n\n' "$since" "$changed"
 
 model() {
-    java -XX:+UseParallelGC -Xmx2g -cp "$jar" tlc2.TLC -workers 2 -metadir "$out/$1.states" -config "$out/$1.cfg" "$2" > "$out/$1.txt" 2>&1
+    java -XX:+UseParallelGC -Xmx1g -cp "$jar" tlc2.TLC -workers 2 -metadir "$out/$1.states" -config "$out/$1.cfg" "$2" > "$out/$1.txt" 2>&1
 }
 sed "s/MaxActs = .*/MaxActs = ${1:-4}/" Reading.cfg > "$out/Reading.cfg"
 cp Copies.cfg "$out/Copies.cfg"
@@ -45,7 +45,12 @@ for guard in $guards; do
         echo "fails   without $guard, as it should. $found"
     else
         bad=1
-        echo "WRONG   nothing fails without $guard, so the model no longer checks it"
+        cp "$out/$guard.txt" "${TMPDIR:-/tmp}/$guard.txt"
+        if grep -q "No error has been found" "$out/$guard.txt"; then
+            echo "WRONG   nothing fails without $guard, so the model no longer checks it"
+        else
+            echo "UNKNOWN TLC did not finish without $guard. All it said is in ${TMPDIR:-/tmp}/$guard.txt"
+        fi
     fi
 done
 
