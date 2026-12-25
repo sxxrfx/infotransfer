@@ -128,7 +128,7 @@ impl Reader {
         let settings = Arc::new(Mutex::new(settings));
         let mut worker = Worker {
             speaker,
-            output,
+            output: Some(output),
             queue: queue.clone(),
             picture: picture.clone(),
             settings: settings.clone(),
@@ -215,7 +215,7 @@ impl Reader {
         let (done, wait) = channel();
         let turn = lock(&self.picture).turn;
         self.order(Order::Grow(passage, places, turn, done));
-        wait.recv_timeout(Duration::from_millis(500)).unwrap_or(false)
+        wait.recv_timeout(Duration::from_secs(3)).unwrap_or(false)
     }
 
     pub fn toggle(&self) {
@@ -315,7 +315,8 @@ struct Session {
 
 struct Worker {
     speaker: Box<dyn Speaker>,
-    output: Box<dyn Output>,
+    /// Only missing while it is being started.
+    output: Option<Box<dyn Output>>,
     queue: Arc<Queue>,
     picture: Arc<Mutex<Picture>>,
     settings: Arc<Mutex<Settings>>,
@@ -354,7 +355,7 @@ impl Worker {
             self.speak();
             self.watch();
         }
-        self.output.stop();
+        self.stop_output();
     }
 
     fn obey(&mut self, order: Order) {
@@ -380,7 +381,7 @@ impl Worker {
                         self.publish_start();
                         self.speak();
                         self.queue.hold(false);
-                        self.start_output();
+                        self.start_output(|_| {});
                     }
                     _ => self.begin(passage, from, None),
                 }
@@ -394,7 +395,7 @@ impl Worker {
             Order::Resume => {
                 if let Some(session) = &mut self.session {
                     session.paused = false;
-                    self.start_output();
+                    self.start_output(|_| {});
                     self.queue.hold(false);
                 }
             }
@@ -446,10 +447,12 @@ impl Worker {
         });
         self.retried = false;
         self.publish_start();
-        self.wake();
-        self.speak();
+        // Waking the Mac's sound output takes about 90 ms; the first sentence is made meanwhile.
+        self.start_output(|this| {
+            this.wake();
+            this.speak();
+        });
         if self.session.is_some() {
-            self.start_output();
             self.queue.hold(held.is_some());
         }
     }
@@ -491,23 +494,34 @@ impl Worker {
         picture.end = None;
     }
 
-    fn start_output(&mut self) {
-        if self.running {
-            return;
-        }
+    /// Starts the output, and does something else while it starts.
+    fn start_output(&mut self, meanwhile: impl FnOnce(&mut Self)) {
+        let Some(mut output) = self.output.take_if(|_| !self.running) else { return meanwhile(self) };
         self.queue.settle();
         self.alive = (self.queue.asked(), Instant::now());
-        match self.output.start(&self.queue) {
-            Ok(()) => {
-                self.running = true;
-                lock(&self.picture).delay = (self.output.delay() * RATE as f32) as u64;
-            }
-            // `watch` tries once more before giving up.
-            Err(_) => self.output.stop(),
+        let queue = self.queue.clone();
+        let (output, started) = std::thread::scope(|scope| {
+            let starting = scope.spawn(move || {
+                let started = output.start(&queue);
+                if started.is_err() {
+                    output.stop();
+                }
+                (output, started)
+            });
+            meanwhile(self);
+            starting.join().unwrap()
+        });
+        // After an error `watch` tries once more before giving up.
+        if started.is_ok() {
+            self.running = true;
+            lock(&self.picture).delay = (output.delay() * RATE as f32) as u64;
         }
+        self.output = Some(output);
     }
     fn stop_output(&mut self) {
-        self.output.stop();
+        if let Some(output) = &mut self.output {
+            output.stop();
+        }
         self.running = false;
         self.queue.settle();
     }
@@ -629,7 +643,7 @@ impl Worker {
             } else {
                 self.retried = true;
                 self.stop_output();
-                self.start_output();
+                self.start_output(|_| {});
             }
         }
     }
