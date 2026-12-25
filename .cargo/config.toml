@@ -1,5 +1,0 @@
-[env]
-MACOSX_DEPLOYMENT_TARGET = "14.0"
-
-[net]
-git-fetch-with-cli = true
