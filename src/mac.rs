@@ -479,10 +479,12 @@ pub fn keystroke(kind: u32, code: i64, flags: u64) -> Option<Event> {
     }
 }
 
+type Call = (fn(Event) -> bool, std::cell::Cell<Raw>);
+
 /// Watches the keyboard or the pointer in every app.
 pub struct Tap {
     port: Ref,
-    call: Box<(fn(Event) -> bool, std::cell::Cell<Raw>)>,
+    call: Box<Call>,
 }
 
 impl Tap {
@@ -491,7 +493,7 @@ impl Tap {
     pub fn new(kinds: &[u32], takes: bool, call: fn(Event) -> bool) -> Option<Tap> {
         extern "C" fn pass(_: Raw, kind: u32, event: Raw, context: *mut c_void) -> Raw {
             // SAFETY: `context` is the box that lives as long as the tap.
-            let (call, port) = unsafe { &*context.cast::<(fn(Event) -> bool, std::cell::Cell<Raw>)>() };
+            let (call, port) = unsafe { &*context.cast::<Call>() };
             const SWITCHED_OFF: u32 = 0xFFFF_FFFE;
             if kind >= SWITCHED_OFF {
                 // SAFETY: the port is alive while its function is called.

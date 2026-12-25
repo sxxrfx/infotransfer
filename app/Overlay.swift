@@ -5,7 +5,7 @@ class Floating: NSPanel {
     init(_ view: NSView) {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         (isOpaque, hasShadow, ignoresMouseEvents, hidesOnDeactivate, isReleasedWhenClosed) = (false, false, true, false, false)
-        backgroundColor = .clear
+        (backgroundColor, colorSpace) = (.clear, .sRGB)
         level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         if App.unseen { alphaValue = 0 }

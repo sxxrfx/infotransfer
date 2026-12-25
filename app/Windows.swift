@@ -34,7 +34,8 @@ final class Windows: NSObject, NSWindowDelegate {
             window.title = name == "welcome" ? "Welcome to InfoTransfer" : "InfoTransfer Settings"
             (window.titleVisibility, window.titlebarAppearsTransparent, window.isReleasedWhenClosed) = (.hidden, true, false)
             (window.titlebarSeparatorStyle, window.isMovableByWindowBackground) = (.none, true)
-            window.backgroundColor = Sakura.back
+            // For the colours of the screen itself macOS takes twice the memory.
+            (window.backgroundColor, window.colorSpace) = (Sakura.back, .sRGB)
             window.delegate = self
             let content = Flipped(frame: CGRect(origin: .zero, size: size))
             window.contentView = content

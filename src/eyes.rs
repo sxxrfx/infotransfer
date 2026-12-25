@@ -81,9 +81,9 @@ fn is_space(unit: u16) -> bool {
 /// The words in a part of a text.
 pub fn words(text: &[u16], part: Range<usize>) -> Vec<Range<usize>> {
     let mut out: Vec<Range<usize>> = Vec::new();
-    for at in part.start..part.end.min(text.len()) {
+    for (at, unit) in text.iter().enumerate().take(part.end).skip(part.start) {
         match out.last_mut() {
-            _ if is_space(text[at]) => {}
+            _ if is_space(*unit) => {}
             Some(last) if last.end == at => last.end += 1,
             _ => out.push(at..at + 1),
         }
