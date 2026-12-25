@@ -31,6 +31,6 @@ Preconditions:
 
 ## Gotchas
 
-- `key tap` without `pid` asks the app in front, which is the user's. Always give the number of a made-up page.
-- Never tap over a page with nothing selected: the app then looks at the window under the user's pointer.
+- A hidden copy refuses `key tap` without `pid`, because the app in front is the user's.
+- For a user, a tap with nothing selected reads what is under the pointer. With `pid` the app only says that there is nothing to read.
 - The first tap after a launch is no slower than later ones, but right after the first build macOS checks the app, which takes seconds.

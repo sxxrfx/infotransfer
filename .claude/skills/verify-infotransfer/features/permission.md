@@ -20,7 +20,7 @@ Preconditions:
 - The built app is not in the Accessibility list, or is switched off there.
 
 - **Open it like the Finder does.** Run `$D prove permission`. It uses `open`, so the copy has only its own permissions and not those of the terminal.
-- **Tap.** `read-selection` answers with the sentence that the bar shows, and `bar` has `Open the list`.
+- **Tap.** `notice` says that the permission is missing, and `bar` has `Open the list`.
 - **All of it.** Run `$D prove permission`. The log and the pictures are in `target/proof/permission`.
 
 ## Gotchas

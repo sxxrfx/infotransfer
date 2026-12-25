@@ -1,8 +1,17 @@
 # Decisions
 
-**Languages.** Rust for everything that thinks: text, pronunciation, voice, sound, settings,
-commands. Swift for everything that must talk to macOS: windows, the key, the text of other
-apps. Two crates only, `serde` and `serde_json`.
+**Two programs, one app.** The core waits for the key, finds the text, speaks and answers the
+command line. It has no windows, so it doesn't load AppKit, which alone takes 12 MB. The window program
+starts when the key goes down and ends when there is nothing left to show. The core never waits for it:
+the sound comes first and the bar up to a tenth of a second later. When the window program crashes, the
+voice goes on and a new one is started.
+
+**Languages.** Rust for the core. Swift for the windows and for reading pictures. Two crates only,
+`serde` and `serde_json`.
+
+**The picture in the menu bar comes and goes.** macOS lets only a program with AppKit put one there.
+It is shown while something is read. Opening the app again shows the settings, where the picture can be
+made to stay.
 
 **The voice runs on our own code.** The old app shipped a general speech runtime of 33 MB. The
 arithmetic this one voice needs is written out in `voice.rs` and `math.rs` on Apple's
@@ -13,19 +22,39 @@ voice).
 the words it gets wrong are stored. That is 1 MB for 179,000 words and needs no eSpeak, which
 is GPL.
 
+**Straight to the sound device.** `player.rs` asks the sound device for 16 samples at a time, a third of
+a millisecond. Apple's usual way (AudioToolbox) puts a converter in between that takes 1 MB and has to be
+waited for. The doubling from 24 to 48 kHz is ours.
+
 **Nothing waits in memory.** The voice is loaded while the key is down and dropped 20 seconds
-after the last word. Blocks of 256 KB and more bypass the usual allocator, which would keep
-them.
+after the last word. It is stored in four parts, so that four threads can open it. Blocks of 256 KB and
+more bypass the usual allocator, which would keep them.
 
 **Say "reading" only when there is sound.** The state comes from what the sound output has
 really taken, never from what was asked. If the output does not ask for sound, it is opened
-once more, and then the user is told.
+once more, and then the user is told. An output that does not even start is given up after 5 seconds.
+
+**A tap is silent first and asks later.** A tap can mean "pause" or "read this instead", and only the app
+in front knows what is selected. It may take long to answer, or hang. So the voice stops at once, and the
+answer decides what comes next.
+
+**Every reading has a number.** Orders to the voice thread carry it and are sent under one lock. What
+belongs to an older number is thrown away. That is how a late picture, a late page or a sound output that
+wakes up late can't start anything after Escape. `verify-order-of-events` in `.claude/skills` checks this
+in every order of events.
+
+**One copy runs.** The first one locks `running.lock` in the settings folder. The next one asks it to show
+its settings, and ends. The core also takes the app's place in macOS's list of running apps; otherwise
+macOS gives it to the window program and starts a second core once that has ended. The call for this,
+`GetCurrentProcess`, is an old one. Its replacement is in AppKit. If a later macOS drops it, the app
+still works, and the lock still leaves one copy.
 
 **Reading starts with the paragraph; the page is found afterwards.** So a tap is never slowed
 down by a long page, and "more" still works a moment later.
 
 **Reading from pictures is a program of its own.** `Sight` runs for one look and ends. Apple's
-text recognition needs over 80 MB, and all of it is gone when the program ends.
+text recognition needs over 80 MB, and all of it is gone when the program ends. It ends itself after
+20 seconds if macOS never answers.
 
 **System keys only while they mean something.** Escape and the arrows belong to InfoTransfer
 only while it reads or the key is held.

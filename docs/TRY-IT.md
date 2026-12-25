@@ -20,7 +20,8 @@
 | Hold right Option and drag | Read what is in the box, pictures too |
 | Escape | Stop |
 
-The five small bars in the menu bar open the settings.
+**Settings:** open InfoTransfer again while it runs. While something is read, five small bars in the menu
+bar open them too. They can stay there for good; the settings say what that costs.
 
 After every new build macOS sees a different app and asks for the permission again. If the switch
 in System Settings is already on, turn it off and on.
@@ -35,4 +36,17 @@ it set speed=1.3 begin=page
 it state
 it show settings
 it screenshot settings.png
+it drive on        # lets cua-driver press the buttons, with InfoTransfer's permission
 ```
+
+## Check it
+
+```sh
+cargo test --lib                    # text, pronunciation, voice, reading: seconds
+cargo test --test app -- --ignored  # the built app: both programs, the key, crashes, opening it twice
+python3 .claude/skills/verify-infotransfer/drive.py prove       # every feature, with pictures in target/proof
+sh .claude/skills/verify-order-of-events/check.sh               # Escape always silences it, in every order of events
+```
+
+All of them run hidden and silent, on made-up pages, and leave the mouse and your own copy alone.
+[What was checked last](VERIFIED.md).

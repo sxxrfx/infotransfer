@@ -13,7 +13,7 @@
 Everything is kept in target/proof/<feature>: log.txt has every step with its answer, and the pictures lie beside it.
 """
 
-import fcntl, json, os, re, shutil, signal, subprocess, sys, time
+import fcntl, json, os, plistlib, re, shutil, signal, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -627,7 +627,8 @@ def waiting(copy):
 
     before = used()
     time.sleep(5)
-    copy.proves("waiting-idle", used() == before, f"no processor time in 5 s: {before}")
+    after = used()
+    copy.proves("waiting-idle", after == before, f"processor time before and after 5 s of waiting: {before} and {after}")
     copy.it("read", FIRST)
     busy = copy.until("it reads", lambda s: s["word"])
     copy.it("stop")
@@ -652,8 +653,8 @@ def permission(copy):
         if state["may_see_text"]:
             copy.log("this copy has the permission, so its absence cannot be shown")
             return
-        said = copy.it("read-selection", f"pid={copy.page('text', 'select=1')}", ok=False)["error"]
-        copy.until("the bar says so", lambda s: s["notice"] == said and s["bar"])
+        copy.it("key", "tap", f"pid={copy.page('text', 'select=1')}")
+        said = copy.until("the bar says so", lambda s: s["notice"] and s["bar"])["notice"]
         copy.picture("permission", "bar")
         copy.proves("permission-missing", "Open the list" in copy.state()["bar"], f"without the permission it says what to do: {said}")
         copy.it("read", FIRST)
@@ -758,6 +759,12 @@ def build():
     return commit, made
 
 
+def locked():
+    """While the screen is locked, macOS shows nobody the text and the controls of any app."""
+    users = plistlib.loads(subprocess.run(["ioreg", "-a", "-n", "Root", "-d1"], capture_output=True).stdout).get("IOConsoleUsers", [])
+    return any(user.get("CGSSessionScreenIsLocked") for user in users)
+
+
 def prepare():
     PROOF.mkdir(parents=True, exist_ok=True)
     if not PAGE.exists() or PAGE.stat().st_mtime < (HERE / "page.swift").stat().st_mtime:
@@ -777,6 +784,7 @@ def doctor():
         newest = max(p.stat().st_mtime for folder in ("src", "app") for p in (REPO / folder).rglob("*") if p.suffix in (".rs", ".swift", ".plist"))
         look(f"it is newer than its source (built {build()[1]}, commit {build()[0]})", CORE.stat().st_mtime > newest, "sh app/build.sh")
         look("its signature is whole", subprocess.run(["codesign", "--verify", "--deep", APP], capture_output=True).returncode == 0, "sh app/build.sh")
+    look("the screen is not locked", not locked(), "wait until the user is back; do not unlock it")
     look("cua-driver is installed", shutil.which("cua-driver"), "clicks need it; see docs/TRY-IT.md")
     if good:
         prepare()
@@ -797,8 +805,13 @@ def prove(names):
         print(f"features/ and drive.py differ: {sorted(files ^ set(known))}")
         return 2
     chosen = [known[name] for name in names] if names else JOURNEYS
+    if locked():
+        print("The screen is locked, and macOS then shows no app's text or controls. Wait until the user is back.")
+        return 2
     with ThreadPoolExecutor(4) as pool:
         results = list(pool.map(drive, chosen))
+    if locked():
+        print("The screen was locked meanwhile, so what failed may be fine. Run it again.")
     commit, made = build()
     path = PROOF / "results.json"
     old = json.loads(path.read_text())["features"] if names and path.exists() else []

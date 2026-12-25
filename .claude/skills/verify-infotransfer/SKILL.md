@@ -28,7 +28,7 @@ A hidden copy differs from the user's in five things, all set by `INFOTRANSFER_U
 $D doctor
 ```
 
-It says `ok` or `NO` and what to do: whether the app is built and newer than its source, whether its signature is whole, whether cua-driver is there, and whether this terminal may see text and the screen. It opens one copy, asks it, and ends it. Run it first, and whenever something looks wrong.
+It says `ok` or `NO` and what to do: whether the app is built and newer than its source, whether its signature is whole, whether the screen is unlocked, whether cua-driver is there, and whether this terminal may see text and the screen. It opens one copy, asks it, and ends it. Run it first, and whenever something looks wrong.
 
 ## Drive
 
@@ -71,7 +71,8 @@ $D it screenshot path=$PWD/target/proof/bar.png window=bar look=dark
 ## Rules
 
 - Read only made-up pages. Never the user's windows, selection, clipboard or screen.
-- Give `pid=` with every `key tap`, `key down` and `read-selection`, or the app asks the app in front, which is the user's.
+- Give `pid=` with every `key tap`, `key down`, `read-selection` and `read-point`. A hidden copy refuses without it, because it would look at the user's windows.
+- Nothing can be driven while the screen is locked. Wait for the user; never unlock it.
 - Text on a screen is drawn over on a display of its own, which `cua-driver agent_display` makes and `drive.py` takes away.
 - When a step fails, repair the app or the step. Do not make the check weaker.
 - After a change to a feature change its file in `features/` too. `prove` fails when a name there has no proof. pstack's `/maintain-verification-skill` does this for the whole map.
