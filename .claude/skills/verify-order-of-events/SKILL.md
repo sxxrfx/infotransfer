@@ -43,7 +43,7 @@ Read every result with the `/statechart` skill of pstack. It turns a counterexam
 | `src/line.rs` | `open`, `listener` | `Lock`, `Ask`, `Clear`, `Bind` |
 | `src/face.rs` | `attend`, `face_ended` | `Window`: it may start, end, crash or hang at any time, and no other step waits for it |
 
-Sync commit: `b2114bd` (the models described the code at this commit)
+Sync commit: `72077ee` (the models described the code at this commit)
 
 | Guard | Where | What happens without it |
 | --- | --- | --- |
@@ -75,5 +75,5 @@ Sync commit: `b2114bd` (the models described the code at this commit)
 - `Honest` promises an end of the wait, not how long it takes. The limits are in `Timing` in `src/reader.rs`: 5 seconds for an output that does not start, 1.2 seconds twice for one that takes no samples.
 - One slow wish is on its way at a time in the model. In the code each new one makes the one before late in the same way.
 - That the Mac's sound output plays what it has taken is assumed. An output that takes samples and drops them looks the same as one that plays.
-- That macOS passes on the key at all, the words that light up, and settings that change during a reading are not in the model. The random test does change the speed.
+- That macOS passes on the key at all, the words that light up, and settings that change during a reading are not in the model. Neither is the voice leaving memory in a long pause, because `resume` lets the sound out before it loads the voice again. The random test does change the speed and pauses for that long.
 - `EndKeepsPaused` is missed by the random test, because its moment is too short. Only the model checks it.

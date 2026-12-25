@@ -4,7 +4,8 @@
 command line. It has no windows, so it doesn't load AppKit, which alone takes 12 MB. The window program
 starts when the key goes down and ends when there is nothing left to show. The core never waits for it:
 the sound comes first and the bar up to a tenth of a second later. When the window program crashes, the
-voice goes on and a new one is started.
+voice goes on and a new one is started. One that hangs holds nothing up, and is replaced after 3 seconds
+when a window is wanted.
 
 **Languages.** Rust for the core. Swift for the windows and for reading pictures. Two crates only,
 `serde` and `serde_json`.
@@ -40,7 +41,8 @@ answer decides what comes next.
 
 **Every reading has a number.** Orders to the voice thread carry it and are sent under one lock. What
 belongs to an older number is thrown away. That is how a late picture, a late page or a sound output that
-wakes up late can't start anything after Escape. `verify-order-of-events` in `.claude/skills` checks this
+wakes up late can't start anything after Escape. A command takes its number before it looks for its text,
+so a slow one can't talk over a newer one, and Escape or a pause ends it. `verify-order-of-events` in `.claude/skills` checks this
 in every order of events.
 
 **One copy runs.** The first one locks `running.lock` in the settings folder. The next one asks it to show
@@ -54,7 +56,8 @@ down by a long page, and "more" still works a moment later.
 
 **Reading from pictures is a program of its own.** `Sight` runs for one look and ends. Apple's
 text recognition needs over 80 MB, and all of it is gone when the program ends. It ends itself after
-20 seconds if macOS never answers.
+20 seconds if macOS never answers, and the user is told that the picture could not be read. The first look
+after an installation takes macOS 5 seconds, or more on a busy Mac, so it is done during the first launch.
 
 **System keys only while they mean something.** Escape and the arrows belong to InfoTransfer
 only while it reads or the key is held.
