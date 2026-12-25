@@ -12,7 +12,7 @@ better by listening.
 - **Grow and shrink.** From one word to the whole page without selecting again.
 - **Pictures too.** Hold the key and draw a box around text that cannot be selected.
 - **Teach it words.** Say how a name should sound, and it stays that way.
-- **Small.** 9.2 MB on disk, about 25 MB of memory while it waits.
+- **Small.** 9.3 MB on disk, 4 to 7 MB of memory while it waits.
 
 It needs a Mac with Apple silicon and macOS 14 or later. It reads English.
 
@@ -31,12 +31,13 @@ open "target/InfoTransfer 2.app"
 
 | | |
 |---|---|
-| `src/` | The core in Rust: text, pronunciation, voice, sound, settings, commands |
-| `app/` | The Mac side in Swift: the key, the text of other apps, windows |
+| `src/` | The core in Rust: the key, the text of other apps, pronunciation, voice, sound, settings, commands |
+| `app/` | The windows in Swift, a program that runs only while there is something to show, and `Sight`, which reads pictures |
 | `data/` | The voice and the word list |
 | `tools/` | Scripts that made `data/` and the icon |
+| `.claude/skills/` | Two checks: every feature in the built app, and Escape in every order of events |
 
-`cargo test --lib` runs the tests.
+[How to run the tests and checks](docs/TRY-IT.md#check-it) · [What was checked last](docs/VERIFIED.md)
 
 ## Licence
 
