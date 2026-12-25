@@ -16,6 +16,12 @@ final class App: NSObject, NSApplicationDelegate {
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: pause)
     }
 
+    /// While this program runs, macOS may take it for the app that was opened again.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        Core.run("show", ["window": "settings"])
+        return false
+    }
+
     // MARK: Menu bar
 
     private static var item: NSStatusItem?

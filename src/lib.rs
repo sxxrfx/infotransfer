@@ -24,7 +24,9 @@ pub mod words;
 #[global_allocator]
 static MEMORY: memory::Memory = memory::Memory;
 
-/// A file whose place is given from the folder of this program.
-fn beside(name: &str) -> std::path::PathBuf {
-    std::env::current_exe().unwrap_or_default().with_file_name(name)
+/// Something inside the app, by its place in `Contents`. The path is a plain
+/// one: with ".." in it macOS takes the window program for this one.
+fn inside(name: &str) -> std::path::PathBuf {
+    let program = std::env::current_exe().and_then(std::fs::canonicalize).unwrap_or_default();
+    program.ancestors().nth(2).map(|contents| contents.join(name)).unwrap_or_default()
 }

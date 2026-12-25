@@ -6,7 +6,7 @@ use crate::mac::{self, Point, Rect};
 use std::process::{Command, Stdio};
 
 fn helper() -> Command {
-    let mut helper = Command::new(crate::beside("Sight"));
+    let mut helper = Command::new(crate::inside("MacOS/Sight"));
     helper.stdin(Stdio::null()).stderr(Stdio::null());
     helper
 }

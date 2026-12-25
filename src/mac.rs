@@ -358,10 +358,29 @@ unsafe fn place(event: Raw) -> Point {
     [x, y]
 }
 
+// The replacements for these old calls are in AppKit, which costs 10 MB.
+fn find(name: &std::ffi::CStr) -> Raw {
+    // SAFETY: -2 stands for every library that is loaded.
+    unsafe { dlsym(-2, name.as_ptr()) }
+}
+
+/// Takes this program's place in the list of running apps. Without this macOS
+/// gives it to the first program with windows that comes from the same app, and
+/// opens a second copy after that one has ended.
+pub fn sign_in() {
+    static DONE: std::sync::Once = std::sync::Once::new();
+    DONE.call_once(|| {
+        let me = find(c"GetCurrentProcess");
+        if !me.is_null() {
+            // SAFETY: it has had this signature since Mac OS X 10.0.
+            let me: extern "C" fn(*mut [u32; 2]) -> i32 = unsafe { std::mem::transmute(me) };
+            me(&mut [0; 2]);
+        }
+    });
+}
+
 /// The process number of the app in front, or 0.
 pub fn front_app() -> i32 {
-    // The replacement for these two is in AppKit, which costs 10 MB.
-    let find = |name: &std::ffi::CStr| unsafe { dlsym(-2, name.as_ptr()) };
     let (front, number) = (find(c"GetFrontProcess"), find(c"GetProcessPID"));
     if front.is_null() || number.is_null() {
         return 0;

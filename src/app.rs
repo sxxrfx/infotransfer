@@ -72,7 +72,7 @@ pub fn run() -> i32 {
         listener => listener,
     };
     let is_on = |name| std::env::var_os(name).is_some_and(|v| v == "1");
-    let inside = crate::beside("../Resources");
+    let inside = crate::inside("Resources");
     let voice = if inside.join("words.bin").exists() { inside } else { PathBuf::from("data") };
     let options = Options { folder, voice, first_version: first_version(), silent: is_on("INFOTRANSFER_SILENT") };
     let core = CORE.get_or_init(|| Arc::new(Core::new(options, Arc::new(changed)))).clone();

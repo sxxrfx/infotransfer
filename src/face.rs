@@ -3,7 +3,7 @@
 //! for it, so a window that hangs or crashes never stops the voice.
 
 use crate::app::{App, answer, later, wait};
-use crate::mac::Lane;
+use crate::mac::{self, Lane};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -90,7 +90,8 @@ impl App {
 
 /// Looks after one run of the window program, on a thread of its own.
 fn attend(turn: u64, inbox: &Receiver<String>) {
-    let started = Command::new(crate::beside("../Helpers/InfoTransfer")).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn();
+    mac::sign_in();
+    let started = Command::new(crate::inside("Helpers/InfoTransfer")).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn();
     let Ok(mut child) = started else { return later(move |app| app.face_ended(turn)) };
     let app = child.id() as i32;
     later(move |all| {
