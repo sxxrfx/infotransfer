@@ -235,11 +235,11 @@ final class Marks: NSView {
         word.cornerRadius = 5
         CATransaction.setDisableActions(true)
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            word.backgroundColor = Sakura.pink.withAlphaComponent(0.3).cgColor
+            word.backgroundColor = Sakura.pink.withAlphaComponent(0.4).cgColor
             if let boxes {
                 piece.sublayers = boxes.map {
                     let layer = CALayer()
-                    (layer.frame, layer.cornerRadius, layer.backgroundColor) = (place($0, 6, 3), 6, Sakura.pink.withAlphaComponent(0.11).cgColor)
+                    (layer.frame, layer.cornerRadius, layer.backgroundColor) = (place($0, 6, 3), 6, Sakura.pink.withAlphaComponent(0.13).cgColor)
                     return layer
                 }
             }
