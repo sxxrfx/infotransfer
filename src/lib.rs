@@ -1,3 +1,6 @@
+pub mod command;
+pub mod ffi;
+pub mod line;
 pub mod math;
 pub mod numbers;
 pub mod player;

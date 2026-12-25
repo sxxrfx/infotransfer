@@ -61,7 +61,7 @@ impl Default for Settings {
 pub const SPEEDS: (f32, f32) = (0.75, 2.0);
 
 impl Settings {
-    fn tidy(mut self) -> Self {
+    pub fn tidy(mut self) -> Self {
         let within = |v: f32, low: f32, high: f32, usual: f32| if v.is_finite() { v.clamp(low, high) } else { usual };
         self.speed = (within(self.speed, SPEEDS.0, SPEEDS.1, 1.25) * 20.0).round() / 20.0;
         self.silence = (within(self.silence, 0.0, 2.0, 0.5) * 10.0).round() / 10.0;
