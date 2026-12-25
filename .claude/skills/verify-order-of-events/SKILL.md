@@ -37,7 +37,8 @@ Read every result with the `/statechart` skill of pstack. It turns a counterexam
 | `src/reader.rs` | `obey`, `begin`, `speak`, `let_out`, `start_output`, `take_back`, `watch`, `end`, `fail` | `Take`, `Begin`, `FirstWords`, `MoreWords`, `Gate`, `Starts`, `GivesUpStarting`, `LostComesBack`, `NoSound`, `Finished`, `Rests`, `End` |
 | `src/player.rs` | `hold`, `clear`, `fill` | `hold` and `sound`; `Audible` is what `fill` lets through |
 | `src/hands.rs` | `up`, `act`, `read` | `Tap`, `SeenSomethingElse`, `SeenNothingNew` |
-| `src/command.rs` | `read`, `resize` | `ReadCommand`, `More` |
+| `src/hands.rs` | `ask`, `asked`, `answer`, `look`, `drew` | `SlowWish`, `SlowFound`, `SlowNothing`, `PointerDown`, `PointerUp`: what was copied, a place, a picture or a box takes a moment to find |
+| `src/command.rs` | `read`, `resize`, `pause` | `ReadCommand`, `More`, `PauseCommand` |
 | `src/app.rs` | `stop`, `quit`, `run`, `answer` | `Escape`, `Quit`, `Open` |
 | `src/line.rs` | `open`, `listener` | `Lock`, `Ask`, `Clear`, `Bind` |
 | `src/face.rs` | `attend`, `face_ended` | `Window`: it may start, end, crash or hang at any time, and no other step waits for it |
@@ -51,6 +52,8 @@ Sync commit: `9502884` (the models described the code at this commit)
 | `HushOnTap` | `hands.rs` `up` | The app in front hangs, so nobody knows what is selected, and the voice goes on until it answers. |
 | `EndKeepsPaused` | `reader.rs` `end` | A pause in the moment in which a short heading ends is forgotten when the rest of the page is found. |
 | `StartHasLimit` | `reader.rs` `start_output` | The Mac's sound system hangs, and the app says "Starting" for ever. |
+| `WishesNumbered` | `hands.rs` `asked` | "Read what I copied" waits for the window program, the user presses Escape, and then the copied text is read. |
+| `EscapeEndsBox` | `hands.rs` `drew` | The user gives up a box with Escape, lets go of the pointer, and the box is read. |
 | `HasLock` | `line.rs` `open` | Two copies that are opened at once both run. |
 
 ## After a change
@@ -70,6 +73,7 @@ Sync commit: `9502884` (the models described the code at this commit)
 - `Reading` allows four things done by the user in one run, or five with `check.sh 5`, and one death of the sound output. `Copies` allows five opens of three copies, and two that quit or crash.
 - Stopping fades out for 8 ms so that it does not click, and the Mac still plays what it already has: about 14 ms with its own speakers, 160 ms with wireless headphones. The model calls all of that "at once".
 - `Honest` promises an end of the wait, not how long it takes. The limits are in `Timing` in `src/reader.rs`: 5 seconds for an output that does not start, 1.2 seconds twice for one that takes no samples.
+- One slow wish is on its way at a time in the model. In the code each new one makes the one before late in the same way.
 - That the Mac's sound output plays what it has taken is assumed. An output that takes samples and drops them looks the same as one that plays.
 - That macOS passes on the key at all, the words that light up, and settings that change during a reading are not in the model. The random test does change the speed.
 - `EndKeepsPaused` is missed by the random test, because its moment is too short. Only the model checks it.

@@ -12,7 +12,9 @@ CONSTANTS
   GrowCarriesOn,   \* reader.rs Order::Grow: the voice thread itself reads on, under the same turn
   HushOnTap,       \* hands.rs up: a tap pauses before other apps are asked
   EndKeepsPaused,  \* reader.rs end: a pause just before the end still counts when the reading grows
-  StartHasLimit    \* reader.rs start_output: gives up on an output that does not start
+  StartHasLimit,   \* reader.rs start_output: gives up on an output that does not start
+  WishesNumbered,  \* hands.rs ask and answer: what a slow command finds is dropped once it is late
+  EscapeEndsBox    \* hands.rs drew: a box that Escape ended is not read
 
 VARIABLES
   turn, passage, paused, notice,   \* reader.rs Picture, behind one lock; passage is a turn, 0 for none
@@ -23,11 +25,13 @@ VARIABLES
   out, deaths,                     \* the sound output: off, on, dead, lost
   eyes, hushed,                    \* hands.rs: other apps are being asked what is selected
   lane,                            \* a command thread that waits for Order::Grow, holding this turn
+  slow,                            \* a wish whose text is still being found: none, current, late, unwanted
+  box,                             \* the pointer: none, drawing, given up
   face,                            \* the window program: off, on, hung
   wish,                            \* what the user asked for last: silence or sound
   acts                             \* how much the user did
 
-vars == <<turn, passage, paused, notice, hold, sound, inbox, pc, session, retried, after, out, deaths, eyes, hushed, lane, face, wish, acts>>
+vars == <<turn, passage, paused, notice, hold, sound, inbox, pc, session, retried, after, out, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 picture == <<turn, passage, paused, notice>>
 worker == <<pc, session, retried, after>>
 none == [turn |-> 0, paused |-> FALSE]
@@ -37,13 +41,14 @@ Audible == out = "on" /\ ~hold /\ sound # 0
 
 Send(order) == inbox' = Append(inbox, order)
 Act == acts < MaxActs /\ acts' = acts + 1
+Outdate == slow' = IF slow = "current" THEN "late" ELSE slow    \* Reader::begin counts on
 
 Init ==
   /\ turn = 0 /\ passage = 0 /\ paused = FALSE /\ notice = FALSE
   /\ hold = TRUE /\ sound = 0 /\ inbox = <<>>
   /\ pc = "loop" /\ session = none /\ retried = FALSE /\ after = "loop"
   /\ out = "off" /\ deaths = 0
-  /\ eyes = "none" /\ hushed = FALSE /\ lane = 0 /\ face = "off" /\ wish = "silence" /\ acts = 0
+  /\ eyes = "none" /\ hushed = FALSE /\ lane = 0 /\ slow = "none" /\ box = "none" /\ face = "off" /\ wish = "silence" /\ acts = 0
 
 (* ---- reader.rs, called by any thread; each is one step because of the lock ---- *)
 
@@ -65,43 +70,71 @@ Resume ==          \* resume
 (* ---- the main thread: the key and Escape ---- *)
 
 Escape ==          \* App::stop, Reader::stop
-  /\ Act /\ (passage # 0 \/ eyes = "asked")
+  /\ Act /\ (passage # 0 \/ eyes = "asked" \/ slow = "current" \/ box = "drawing")
   /\ turn' = turn + 1 /\ passage' = 0 /\ paused' = FALSE /\ notice' = FALSE
   /\ hold' = TRUE /\ sound' = 0 /\ Send([do |-> "stop", turn |-> turn + 1])
-  /\ eyes' = "none" /\ hushed' = FALSE /\ wish' = "silence"
+  /\ eyes' = "none" /\ hushed' = FALSE /\ wish' = "silence" /\ Outdate
+  /\ box' = IF box = "drawing" /\ ~EscapeEndsBox THEN "given up" ELSE "none"
   /\ UNCHANGED <<worker, out, deaths, lane, face>>
 
 Tap ==             \* hands.rs up
-  /\ Act /\ eyes = "none"
-  /\ eyes' = "asked"
+  /\ Act /\ eyes = "none" /\ box = "none"
+  /\ eyes' = "asked" /\ Outdate
   /\ IF Says /\ HushOnTap
        THEN Pause /\ hushed' = TRUE /\ wish' = "silence"
        ELSE /\ hushed' = FALSE
             /\ wish' = IF Says THEN "silence" ELSE wish
             /\ UNCHANGED <<picture, hold, sound, inbox>>
-  /\ UNCHANGED <<worker, out, deaths, lane, face>>
+  /\ UNCHANGED <<worker, out, deaths, lane, box, face>>
 
 SeenSomethingElse ==   \* hands.rs act, Seen::Text of another text
   /\ eyes = "asked" /\ eyes' = "none" /\ hushed' = FALSE
   /\ StartReading /\ wish' = "sound"
-  /\ UNCHANGED <<worker, out, deaths, lane, face, acts>>
+  /\ UNCHANGED <<worker, out, deaths, lane, slow, box, face, acts>>
 
 SeenNothingNew ==      \* hands.rs act, the same text or none: a tap goes back and forth
   /\ eyes = "asked" /\ eyes' = "none" /\ hushed' = FALSE
   /\ CASE hushed \/ passage = 0 -> UNCHANGED <<picture, hold, sound, inbox, wish>>
        [] ~hushed /\ passage # 0 /\ paused -> Resume /\ wish' = "sound"
        [] ~hushed /\ passage # 0 /\ ~paused -> Pause /\ wish' = "silence"
-  /\ UNCHANGED <<worker, out, deaths, lane, face, acts>>
+  /\ UNCHANGED <<worker, out, deaths, lane, slow, box, face, acts>>
 
 (* ---- command threads: the bar, the windows and the command line ---- *)
 
 Command(change, now) ==
   /\ Act /\ change /\ wish' = now
-  /\ UNCHANGED <<worker, out, deaths, eyes, hushed, lane, face>>
+  /\ UNCHANGED <<worker, out, deaths, eyes, hushed, lane, box, face>>
 
-ReadCommand == Command(StartReading, "sound")
-PauseCommand == Command(Pause, "silence")
-ResumeCommand == Command(Resume, "sound")
+ReadCommand == Command(StartReading /\ Outdate, "sound")
+PauseCommand == Command(Pause /\ Outdate, "silence")
+ResumeCommand == Command(Resume /\ UNCHANGED slow, "sound")
+
+(* ---- wishes whose text takes a moment to find: what was copied, a place, a picture, a box ---- *)
+
+SlowWish ==        \* App::ask
+  /\ Act /\ slow = "none" /\ box = "none"
+  /\ slow' = "current" /\ wish' = "sound" /\ eyes' = "none" /\ hushed' = FALSE
+  /\ UNCHANGED <<picture, hold, sound, inbox, worker, out, deaths, lane, box, face>>
+
+PointerDown ==     \* face.rs "drawing": the key is held, and the pointer begins a box
+  /\ Act /\ box = "none" /\ eyes = "none" /\ box' = "drawing" /\ Outdate
+  /\ UNCHANGED <<picture, hold, sound, inbox, worker, out, deaths, eyes, hushed, lane, face, wish>>
+
+PointerUp ==       \* App::drew
+  /\ box # "none" /\ box' = "none" /\ slow \in {"none", "late"}
+  /\ IF box = "drawing" THEN slow' = "current" /\ wish' = "sound" ELSE slow' = "unwanted" /\ UNCHANGED wish
+  /\ UNCHANGED <<picture, hold, sound, inbox, worker, out, deaths, eyes, hushed, lane, face, acts>>
+
+SlowFound ==       \* App::answer
+  /\ slow # "none" /\ slow' = "none"
+  /\ IF slow = "late" /\ WishesNumbered
+       THEN UNCHANGED <<picture, hold, sound, inbox, wish>>
+       ELSE StartReading /\ wish' = IF slow = "current" THEN "sound" ELSE wish
+  /\ UNCHANGED <<worker, out, deaths, eyes, hushed, lane, box, face, acts>>
+
+SlowNothing ==     \* App::answer, when there is nothing to read
+  /\ slow # "none" /\ slow' = "none"
+  /\ UNCHANGED <<picture, hold, sound, inbox, worker, out, deaths, eyes, hushed, lane, box, face, wish, acts>>
 
 More ==            \* Core::resize while reading
   /\ Act /\ passage # 0 /\ lane = 0
@@ -111,14 +144,14 @@ More ==            \* Core::resize while reading
             /\ inbox' = inbox \o <<[do |-> "grow", turn |-> turn], [do |-> "resume", turn |-> turn]>>
        ELSE /\ lane' = turn /\ UNCHANGED paused
             /\ Send([do |-> "grow", turn |-> turn])
-  /\ UNCHANGED <<turn, passage, notice, hold, sound, worker, out, deaths, eyes, hushed, face>>
+  /\ UNCHANGED <<turn, passage, notice, hold, sound, worker, out, deaths, eyes, hushed, slow, box, face>>
 
 MoreWasTooLate ==  \* the old Core::resize: the thread had ended this turn, so read again
   /\ lane # 0 /\ ~GrowCarriesOn
   /\ \A i \in 1..Len(inbox): inbox[i].do # "grow"
   /\ lane' = 0
   /\ IF session.turn = lane THEN UNCHANGED <<picture, hold, sound, inbox>> ELSE StartReading
-  /\ UNCHANGED <<worker, out, deaths, eyes, hushed, face, wish, acts>>
+  /\ UNCHANGED <<worker, out, deaths, eyes, hushed, slow, box, face, wish, acts>>
 
 (* ---- the voice thread ---- *)
 
@@ -145,43 +178,43 @@ Take ==            \* Worker::obey
             /\ IF order.turn = turn THEN passage' = 0 /\ paused' = FALSE ELSE UNCHANGED <<passage, paused>>
             /\ UNCHANGED <<turn, notice, pc, after>>
        [] OTHER -> UNCHANGED <<picture, hold, sound, session, pc, after>>
-  /\ UNCHANGED <<retried, out, deaths, eyes, hushed, lane, face, wish, acts>>
+  /\ UNCHANGED <<retried, out, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 Begin ==           \* Worker::begin, up to start_output
   /\ pc = "begin"
   /\ hold' = TRUE /\ sound' = 0 /\ retried' = FALSE
   /\ pc' = "speak" /\ after' = "gate"
-  /\ UNCHANGED <<picture, inbox, session, out, deaths, eyes, hushed, lane, face, wish, acts>>
+  /\ UNCHANGED <<picture, inbox, session, out, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 FirstWords ==      \* Worker::speak while the output starts
   /\ pc = "speak"
   /\ sound' = session.turn
   /\ pc' = IF out = "on" THEN after ELSE "starting"
-  /\ UNCHANGED <<picture, hold, inbox, session, retried, after, out, deaths, eyes, hushed, lane, face, wish, acts>>
+  /\ UNCHANGED <<picture, hold, inbox, session, retried, after, out, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 Starts(result) ==  \* Worker::start_output; an output that hangs takes neither step
   /\ pc = "starting" /\ out # "lost"
   /\ out' = result /\ pc' = after
-  /\ UNCHANGED <<picture, hold, sound, inbox, session, retried, after, deaths, eyes, hushed, lane, face, wish, acts>>
+  /\ UNCHANGED <<picture, hold, sound, inbox, session, retried, after, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 GivesUpStarting ==
   /\ pc = "starting" /\ StartHasLimit
   /\ out' = "lost" /\ pc' = after
-  /\ UNCHANGED <<picture, hold, sound, inbox, session, retried, after, deaths, eyes, hushed, lane, face, wish, acts>>
+  /\ UNCHANGED <<picture, hold, sound, inbox, session, retried, after, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 LostComesBack ==   \* the output that hung is there after all, and is stopped
   /\ out = "lost" /\ out' = "off"
-  /\ UNCHANGED <<picture, hold, sound, inbox, worker, deaths, eyes, hushed, lane, face, wish, acts>>
+  /\ UNCHANGED <<picture, hold, sound, inbox, worker, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 Gate ==            \* Worker::let_out
   /\ pc = "gate" /\ pc' = "loop"
   /\ hold' = IF GateUnderLock THEN turn # session.turn \/ paused ELSE FALSE
-  /\ UNCHANGED <<picture, sound, inbox, session, retried, after, out, deaths, eyes, hushed, lane, face, wish, acts>>
+  /\ UNCHANGED <<picture, sound, inbox, session, retried, after, out, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 MoreWords ==       \* Worker::speak, later sentences
   /\ pc = "loop" /\ session.turn # 0 /\ sound # session.turn
   /\ sound' = session.turn
-  /\ UNCHANGED <<picture, hold, inbox, worker, out, deaths, eyes, hushed, lane, face, wish, acts>>
+  /\ UNCHANGED <<picture, hold, inbox, worker, out, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 End(failed) ==     \* Worker::end and Worker::fail
   /\ session' = none /\ hold' = TRUE /\ sound' = 0
@@ -193,7 +226,7 @@ End(failed) ==     \* Worker::end and Worker::fail
 Finished ==        \* Worker::watch: the last sample was heard
   /\ pc = "loop" /\ session.turn # 0 /\ ~session.paused /\ Audible
   /\ End(FALSE)
-  /\ UNCHANGED <<inbox, pc, retried, after, out, deaths, eyes, hushed, lane, face, wish, acts>>
+  /\ UNCHANGED <<inbox, pc, retried, after, out, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 NoSound ==         \* Worker::watch: the output asked for nothing for too long
   /\ pc = "loop" /\ session.turn # 0 /\ ~session.paused /\ out # "on"
@@ -203,25 +236,25 @@ NoSound ==         \* Worker::watch: the output asked for nothing for too long
             /\ pc' = IF out = "lost" THEN "loop" ELSE "starting"
             /\ out' = (IF out = "lost" THEN out ELSE "off")
             /\ UNCHANGED <<picture, hold, sound, session>>
-  /\ UNCHANGED <<inbox, deaths, eyes, hushed, lane, face, wish, acts>>
+  /\ UNCHANGED <<inbox, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 Rests ==           \* Worker::watch: nothing to play for a while
   /\ pc = "loop" /\ (session.turn = 0 \/ session.paused) /\ out \in {"on", "dead"}
   /\ out' = "off"
-  /\ UNCHANGED <<picture, hold, sound, inbox, worker, deaths, eyes, hushed, lane, face, wish, acts>>
+  /\ UNCHANGED <<picture, hold, sound, inbox, worker, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 (* ---- what happens around the app ---- *)
 
 OutputDies ==
   /\ out = "on" /\ deaths < MaxDeaths
   /\ out' = "dead" /\ deaths' = deaths + 1
-  /\ UNCHANGED <<picture, hold, sound, inbox, worker, eyes, hushed, lane, face, wish, acts>>
+  /\ UNCHANGED <<picture, hold, sound, inbox, worker, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 Window ==          \* face.rs: it starts, ends, crashes or hangs, and nothing here waits for it
   /\ \/ face = "off" /\ face' = "on"
      \/ face = "on" /\ face' \in {"off", "hung"}
      \/ face = "hung" /\ face' = "off"
-  /\ UNCHANGED <<picture, hold, sound, inbox, worker, out, deaths, eyes, hushed, lane, wish, acts>>
+  /\ UNCHANGED <<picture, hold, sound, inbox, worker, out, deaths, eyes, hushed, lane, slow, box, wish, acts>>
 
 VoiceThread ==
   \/ Take \/ Begin \/ FirstWords \/ Gate \/ MoreWords \/ NoSound \/ GivesUpStarting
@@ -229,6 +262,7 @@ VoiceThread ==
 Next ==
   \/ Escape \/ Tap \/ SeenSomethingElse \/ SeenNothingNew
   \/ ReadCommand \/ PauseCommand \/ ResumeCommand \/ More \/ MoreWasTooLate
+  \/ SlowWish \/ SlowFound \/ SlowNothing \/ PointerDown \/ PointerUp
   \/ VoiceThread \/ Starts("on") \/ Starts("off") \/ Finished \/ Rests \/ LostComesBack
   \/ OutputDies \/ Window
 
