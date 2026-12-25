@@ -43,7 +43,7 @@ Read every result with the `/statechart` skill of pstack. It turns a counterexam
 | `src/line.rs` | `open`, `listener` | `Lock`, `Ask`, `Clear`, `Bind` |
 | `src/face.rs` | `attend`, `face_ended` | `Window`: it may start, end, crash or hang at any time, and no other step waits for it |
 
-Sync commit: `9502884` (the models described the code at this commit)
+Sync commit: `b2114bd` (the models described the code at this commit)
 
 | Guard | Where | What happens without it |
 | --- | --- | --- |
