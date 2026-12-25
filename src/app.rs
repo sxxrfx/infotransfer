@@ -25,9 +25,14 @@ pub struct App {
     pub stage: Stage,
     pub face: Face,
     pub may_see_text: bool,
+    /// As of the last time a window or a command asked. macOS takes 8 ms to say it.
+    pub may_see_screen: bool,
     /// Whether macOS opens the app when the user logs in, once that was asked.
     pub login: Option<bool>,
-    taps: Option<[Tap; 2]>,
+    /// Hears the reading key.
+    key: Option<Tap>,
+    /// Takes the keys and clicks that mean something only while reading.
+    others: Option<Tap>,
     driver: Option<Child>,
 }
 
@@ -67,6 +72,9 @@ pub fn wait<T: Send + 'static>(work: impl FnOnce(&mut App) -> T + Send + 'static
 
 /// Starts the app and runs until it is quit.
 pub fn run() -> i32 {
+    // Two slow questions to macOS, asked at once and while the rest gets ready.
+    std::thread::spawn(mac::meet_the_screen);
+    let may_see_text = std::thread::spawn(mac::may_see_text);
     let folder = folder();
     let listener = match line::open(&folder) {
         // The copy that is already running has opened its settings instead.
@@ -85,9 +93,11 @@ pub fn run() -> i32 {
         hands: Hands::default(),
         stage: Stage::default(),
         face: Face::default(),
-        may_see_text: mac::may_see_text(),
+        may_see_text: may_see_text.join().unwrap_or(false),
+        may_see_screen: false,
         login: None,
-        taps: None,
+        key: None,
+        others: None,
         driver: None,
     };
     new.watch();
@@ -117,6 +127,10 @@ pub fn run() -> i32 {
     0
 }
 
+fn event(event: mac::Event) -> bool {
+    app(|app| app.event(event)).unwrap_or(false)
+}
+
 /// The core has something new; many changes at once are looked at once.
 fn changed() {
     static WAITING: AtomicBool = AtomicBool::new(false);
@@ -131,24 +145,23 @@ fn changed() {
 impl App {
     /// Takes the keys; needed again after the user gives permission.
     fn watch(&mut self) {
-        self.taps = None;
+        (self.key, self.others) = (None, None);
         // Asking for keys without the permission would make macOS ask for a second one.
         if self.unseen || !self.may_see_text {
             return;
         }
-        let event = |event| app(|app| app.event(event)).unwrap_or(false);
-        let modifiers = Tap::new(&[mac::FLAGS], false, event);
-        let keys = Tap::new(&[mac::KEY_DOWN, mac::KEY_UP, mac::MOUSE_DOWN], true, event);
-        self.taps = modifiers.zip(keys).map(|(modifiers, keys)| {
-            keys.turn(false);
-            [modifiers, keys]
+        self.key = Tap::new(&[mac::FLAGS], false, event);
+        // Before the first reading it has nothing to take, so the start does not wait for it.
+        later(|app| {
+            app.others = Tap::new(&[mac::KEY_DOWN, mac::KEY_UP, mac::MOUSE_DOWN], true, event);
+            app.take_keys(app.can_stop());
         });
     }
 
     /// Other keys than the reading key pass through here only while they mean something.
     pub fn take_keys(&self, on: bool) {
-        if let Some([_, keys]) = &self.taps {
-            keys.turn(on);
+        if let Some(others) = &self.others {
+            others.turn(on);
         }
     }
 
@@ -347,10 +360,12 @@ fn clipboard() -> Result<Value, String> {
 }
 
 fn state() -> Result<Value, String> {
-    let (mut all, open) = wait(|app| {
+    let may_see_screen = mac::may_see_screen();
+    let (mut all, open) = wait(move |app| {
+        app.may_see_screen = may_see_screen;
         let mut all = app.core.state();
         all["may_see_text"] = json!(app.may_see_text);
-        all["may_see_screen"] = json!(mac::may_see_screen());
+        all["may_see_screen"] = json!(may_see_screen);
         all["holding"] = json!(app.hands.holding);
         all["looking"] = json!(app.hands.looking);
         all["drive"] = json!(app.is_driving());

@@ -9,6 +9,7 @@ Escape ends the reading at once, and nothing that was on its way starts afterwar
 - `escape-before` keeps a reading from starting while the key is still held.
 - `escape-others` belongs to the other apps while nothing is read.
 - `stop-command` does the same from the command line.
+- `escape-real` takes the keys and clicks of the Mac only while something is read.
 
 ## How to get to it (user POV)
 
@@ -25,6 +26,7 @@ Preconditions:
 - **Stop.** Run `$D it key tap pid=$P`, then `$D it key escape`. The answer has `taken` `true`, and `status` is `idle`.
 - **Before it starts.** Run `$D it key down pid=$P`, `$D it key escape` and `$D it key up`. `status` stays `idle`.
 - **Nothing to stop.** Run `$D it key escape`. `taken` is `false`, so the app in front gets the key.
+- **On the Mac's own keys.** A copy that is not hidden opens without its window program, so nothing shows. macOS lists which events it gets: only the reading key while it waits, keys and clicks too while it reads.
 - **All of it.** Run `$D prove stop`. The log and the pictures are in `target/proof/stop`.
 
 ## Gotchas

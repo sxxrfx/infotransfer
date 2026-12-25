@@ -65,6 +65,7 @@ unsafe extern "C" {
     fn CGRequestScreenCaptureAccess() -> bool;
     fn CGWindowListCopyWindowInfo(which: u32, window: u32) -> Raw;
     fn CGEventCreate(source: Raw) -> Raw;
+    fn CGEventSourceFlagsState(source: i32) -> u64;
     fn CGEventCreateKeyboardEvent(source: Raw, key: u16, down: bool) -> Raw;
     fn CGEventSetType(event: Raw, kind: u32);
     fn CGEventSetFlags(event: Raw, flags: u64);
@@ -350,6 +351,11 @@ pub fn ask_to_see_screen() {
 
 // MARK: The screen
 
+/// The first thing asked of the window server takes long, whatever it is.
+pub fn meet_the_screen() {
+    // SAFETY: a plain question.
+    unsafe { CGEventSourceFlagsState(0) };
+}
 pub fn pointer() -> Point {
     // SAFETY: a null source is allowed.
     unsafe { Ref::own(CGEventCreate(null())).map_or([0.0; 2], |event| place(event.0)) }

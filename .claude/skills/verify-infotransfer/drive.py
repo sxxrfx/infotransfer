@@ -49,8 +49,8 @@ class Copy:
         with open(self.folder / "log.txt", "a") as file:
             file.write(line + "\n")
 
-    def open(self):
-        self.core = subprocess.Popen([CORE], cwd=self.folder, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def open(self, core=CORE):
+        self.core = subprocess.Popen([core], cwd=self.folder, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.log(f"$ open the app, process {self.core.pid}")
         self.until("it answers", lambda s: s["ok"])
         return self
@@ -179,6 +179,20 @@ def processor_ms(pid):
         raise Failed(f"process {pid} is gone")
     # After the 16 bytes of the program's own number come its time and that of the system for it.
     return (usage[2] + usage[3]) * base[0] / base[1] / 1e6
+
+
+class Tap(ctypes.Structure):
+    """What macOS tells about one program that hears keys, as in CGEventTypes.h."""
+
+    _fields_ = [(name, ctypes.c_uint32) for name in ("number", "place", "listens")] + [("events", ctypes.c_uint64), ("owner", ctypes.c_int32), ("app", ctypes.c_int32), ("on", ctypes.c_bool), ("delays", ctypes.c_float * 3)]
+
+
+def heard_keys(pid):
+    """The kinds of events that macOS passes to a program now."""
+    count, taps = ctypes.c_uint32(), (Tap * 256)()
+    ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics").CGGetEventTapList(256, taps, ctypes.byref(count))
+    names = {10: "keys", 1: "clicks", 12: "reading key"}
+    return [name for tap in taps[: count.value] if tap.owner == pid and tap.on for kind, name in names.items() if tap.events >> kind & 1]
 
 
 def where(copy, pid):
@@ -401,6 +415,22 @@ def stop(copy):
     copy.it("wait", "for=reading")
     copy.it("stop")
     copy.proves("stop-command", copy.state()["status"] == "idle", "stop does the same from the command line")
+    copy.close()
+    # This copy takes the keys of the Mac for a moment. Without a window program there is nothing to see.
+    alone = copy.folder / "alone/Contents"
+    (alone / "MacOS").mkdir(parents=True)
+    (alone / "Resources").symlink_to(APP / "Contents/Resources")
+    shutil.copy(CORE, alone / "MacOS")
+    del copy.env["INFOTRANSFER_UNSEEN"]
+    copy.open(alone / "MacOS/InfoTransfer")
+    before = heard_keys(copy.core.pid)
+    copy.it("read", SECOND)
+    copy.it("wait", "for=reading")
+    during = heard_keys(copy.core.pid)
+    copy.it("stop")
+    time.sleep(0.2)
+    after = heard_keys(copy.core.pid)
+    copy.proves("escape-real", before == after == ["reading key"] and sorted(during) == ["clicks", "keys", "reading key"], f"macOS passes it {before} while waiting, {during} while reading and {after} afterwards")
 
 
 def silence_between_paragraphs(copy):

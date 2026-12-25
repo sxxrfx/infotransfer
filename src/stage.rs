@@ -128,7 +128,7 @@ impl App {
             // The permission that the notice is about.
             "missing": missing.map(|m| m.1),
             "may_see_text": self.may_see_text,
-            "may_see_screen": crate::mac::may_see_screen(),
+            "may_see_screen": self.may_see_screen,
             "login": self.login,
             "holding": hands.holding,
             "drawing": hands.drawing,
