@@ -24,7 +24,7 @@ Preconditions:
 - `$D it key tap pid=$P` has started a reading.
 
 - **Faster.** Run `$D it key down pid=$P`, `$D it key faster` and `$D it key up`. `settings.speed` in `state` is 0.05 more, and `word` does not go back.
-- **The slider.** Run `$D it show settings` and `$D click "Reading speed"`. `$D controls` lists an `AXSlider`.
+- **The slider.** Run `$D it show settings` and `$D click "Reading speed"`. `$D controls` lists an `AXSlider`. cua-driver's `set_value` moves it, as Voice Control does.
 - **All of it.** Run `$D prove speed`. The log and the pictures are in `target/proof/speed`.
 
 ## Gotchas

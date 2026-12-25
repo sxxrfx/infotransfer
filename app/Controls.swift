@@ -354,6 +354,9 @@ final class Slider: Press {
     }
 
     override func accessibilityValue() -> Any? { value() }
+    override func setAccessibilityValue(_ new: Any?) {
+        if let new = (new as? NSNumber)?.doubleValue ?? (new as? String).flatMap(Double.init) { move(to: new) }
+    }
     override func accessibilityValueDescription() -> String? { show(value()) }
     override func accessibilityPerformIncrement() -> Bool { step(1); return true }
     override func accessibilityPerformDecrement() -> Bool { step(-1); return true }
