@@ -275,6 +275,10 @@ fn command(request: &Value) -> Option<Result<Value, String>> {
     let pid = request["pid"].as_i64().map(|pid| pid as i32);
     let on = request["on"].as_bool().or(text("on").map(|on| on != "off"));
     let done = Ok(Value::Null);
+    let looks = matches!((text("do")?, text("what").unwrap_or("tap")), ("read-selection" | "read-point", _) | ("key", "tap" | "down"));
+    if looks && pid.is_none() && wait(|app| app.unseen).unwrap_or(false) {
+        return Some(Err("a hidden copy only reads from an app that is named with pid".into()));
+    }
     Some(match text("do")? {
         "state" => state(),
         "stop" => wait(App::stop).map(|()| Value::Null),

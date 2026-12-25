@@ -22,6 +22,8 @@ enum Seen {
 pub struct Hands {
     request: u64,
     held: bool,
+    /// A command named the app to read from. Then the pointer says nothing.
+    named: bool,
     released: bool,
     used: bool,
     /// When the key went down and came up, on the clock of `mac::now`.
@@ -160,7 +162,7 @@ impl App {
 
     /// Also when it was held already: then macOS lost the release.
     fn down(&mut self, event: Event, other: Option<i32>) {
-        self.hands = Hands { request: self.core.reader.begin(), reading: self.hands.reading.take(), held: true, since: event.at, ..Default::default() };
+        self.hands = Hands { request: self.core.reader.begin(), reading: self.hands.reading.take(), held: true, named: other.is_some(), since: event.at, ..Default::default() };
         self.core.reader.wake();
         let (number, size, own) = (self.hands.request, self.core.settings().begin, self.face.app);
         let place = (!self.core.is_busy() && other.is_none()).then_some(event.place);
@@ -241,6 +243,7 @@ impl App {
             _ if self.core.is_busy() => self.core.reader.toggle(),
             Seen::Refused(refusal) => self.tell(refusal),
             _ if self.hands.inside => {}
+            _ if self.hands.named => self.tell(NOTHING),
             _ => {
                 let (exactly, own) = (self.core.settings().begin == Size::Sentence, self.face.app);
                 self.look(NOTHING, move || sight::page(mac::pointer(), None, exactly, own));

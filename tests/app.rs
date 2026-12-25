@@ -190,6 +190,19 @@ fn a_tap_counts_when_the_release_of_the_one_before_got_lost() {
 
 #[test]
 #[ignore = "needs the built app: sh app/build.sh"]
+fn it_never_looks_under_the_pointer_when_the_app_is_named() {
+    let copy = Copy::start("named", welcomed());
+    // This test has no windows, so there is nothing to read in it.
+    copy.run(&["key", "tap", &format!("pid={}", std::process::id())]);
+    let state = copy.until("it says so", |s| !s["notice"].is_null() || s["looking"] == true);
+    assert_eq!((&state["looking"], &state["notice"]), (&json!(false), &json!("There is no text to read here.")));
+    for words in [&["key", "tap"][..], &["read-selection"], &["read-point", "10", "10", "page"]] {
+        assert_eq!(copy.run(words)["ok"], false, "a hidden copy must not look at the user's own windows");
+    }
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
 fn opening_it_again_shows_the_settings_of_the_copy_that_runs() {
     let copy = Copy::start("again", welcomed());
     let start = Instant::now();
