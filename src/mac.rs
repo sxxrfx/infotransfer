@@ -297,9 +297,10 @@ impl Ref {
         let code = unsafe { AXUIElementCopyParameterizedAttributeValue(self.0, Ref::from_text(name).0, about.0, &mut out) };
         if code == 0 { Ref::own(out) } else { None }
     }
-    pub fn turn_on(&self, name: &str) {
+    /// Says whether the app knows this switch.
+    pub fn turn_on(&self, name: &str) -> bool {
         // SAFETY: the call copies nothing and keeps nothing.
-        unsafe { AXUIElementSetAttributeValue(self.0, Ref::from_text(name).0, kCFBooleanTrue) };
+        unsafe { AXUIElementSetAttributeValue(self.0, Ref::from_text(name).0, kCFBooleanTrue) == 0 }
     }
     /// The part at a place, of one app or of whatever is in front there.
     pub fn hit(place: Point, only: Option<i32>) -> Option<Ref> {
