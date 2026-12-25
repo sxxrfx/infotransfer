@@ -40,6 +40,8 @@ pub struct Hands {
     pub drawing: bool,
     /// A picture is being read, which takes a moment.
     pub looking: bool,
+    /// A command is finding its text, which can take a moment too.
+    asking: bool,
     /// What is being read, and where its letters are.
     pub reading: Option<Arc<Found>>,
     /// The key that was kept from the other apps, until it comes up.
@@ -47,8 +49,8 @@ pub struct Hands {
 }
 
 impl Hands {
-    pub fn is_busy(&self) -> bool {
-        self.held || self.released || self.looking
+    fn is_busy(&self) -> bool {
+        self.held || self.released || self.looking || self.asking
     }
 }
 
@@ -107,7 +109,7 @@ impl App {
             return self.can_stop().then_some("stop");
         }
         let hands = &self.hands;
-        let listens = hands.is_busy() && !hands.looking && (self.core.is_busy() || self.is_resting());
+        let listens = (hands.held || hands.released) && !hands.looking && (self.core.is_busy() || self.is_resting());
         ARROWS.iter().find(|a| listens && (event.code == a.1 || event.code == a.2)).map(|a| a.0)
     }
 
@@ -252,6 +254,44 @@ impl App {
         self.refresh();
     }
 
+    /// A command begins to look for its text. Its number must come back with what it finds.
+    pub fn ask(&mut self) -> u64 {
+        self.cancel();
+        self.hands.asking = true;
+        self.refresh();
+        self.hands.request
+    }
+
+    /// Reads what a command found, unless Escape or something newer came first.
+    pub fn answer(&mut self, number: u64, found: Result<Option<Found>, String>, size: Option<Value>) -> Result<Value, String> {
+        if !self.core.reader.is_current(number) {
+            return Ok(json!({ "late": true }));
+        }
+        self.hands.asking = false;
+        let answer = match found {
+            Ok(Some(found)) => {
+                self.read(Arc::new(found), size, false);
+                Ok(json!({ "text": self.core.state()["text"] }))
+            }
+            Ok(None) => {
+                self.core.reader.tell(NOTHING);
+                Err(NOTHING.into())
+            }
+            Err(problem) => Err(problem),
+        };
+        self.refresh();
+        answer
+    }
+
+    /// Reads a text that is nowhere on the screen, so there is no more of it either.
+    pub fn read_alone(&mut self, request: &Value) -> Value {
+        self.cancel();
+        self.hands.reading = None;
+        let answer = self.core.run(request);
+        self.refresh();
+        answer
+    }
+
     /// Reads what was found, unless something newer began meanwhile.
     pub fn read(&mut self, found: Arc<Found>, size: Option<Value>, tap: bool) {
         static PAGES: LazyLock<Lane> = LazyLock::new(|| Lane::new(c"pages"));
@@ -288,6 +328,7 @@ impl App {
                 }
                 app.hands.looking = false;
                 match result {
+                    _ if !app.core.reader.is_current(number) => {}
                     Ok(Some(found)) => app.read(Arc::new(found), None, false),
                     Ok(None) => app.tell(nothing),
                     Err(refusal) => app.tell(refusal),
@@ -299,7 +340,10 @@ impl App {
 
     /// The pointer was let go, with a box or without one.
     pub fn drew(&mut self, area: Option<Rect>) {
-        self.hands.drawing = false;
+        // Escape may have ended it meanwhile.
+        if !std::mem::replace(&mut self.hands.drawing, false) {
+            return;
+        }
         let Some(area) = area else {
             if !self.hands.held {
                 self.cancel();

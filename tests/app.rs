@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
@@ -16,31 +17,64 @@ const LONG: &str = "The old bridge was closed for the winter, so we walked along
 struct Copy {
     folder: PathBuf,
     app: Child,
+    program: PathBuf,
 }
 
 impl Copy {
     /// `name` is short, because the path of a socket has at most 104 letters.
     fn start(name: &str, settings: Value) -> Copy {
+        Copy::start_with(name, settings, None)
+    }
+
+    /// `other` is a part of the app, and the script that stands in for it.
+    fn start_with(name: &str, settings: Value, other: Option<(&str, &str)>) -> Copy {
         let folder = PathBuf::from("target/t").join(name);
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("settings.json"), settings.to_string()).unwrap();
-        let app = Copy::program(&folder).stdout(Stdio::null()).spawn().expect("build the app first: sh app/build.sh");
-        let copy = Copy { folder, app };
+        let mut program = PathBuf::from(APP);
+        if let Some((part, script)) = other {
+            shell(&format!("cp -Rc 'target/InfoTransfer 2.app' {0}/It.app && mkfifo {0}/says", folder.display()));
+            let part = folder.join("It.app/Contents").join(part);
+            fs::remove_file(&part).unwrap();
+            fs::write(&part, format!("#!/bin/sh\n{script}\n")).unwrap();
+            shell(&format!("chmod +x {}", part.display()));
+            program = folder.join("It.app/Contents/MacOS/InfoTransfer");
+        }
+        let app = Copy::command(&program, &folder).stdout(Stdio::null()).spawn().expect("build the app first: sh app/build.sh");
+        let copy = Copy { folder, app, program };
         copy.until("it answers", |state| state["ok"] == true);
         copy
     }
 
-    fn program(folder: &Path) -> Command {
-        let mut program = Command::new(APP);
-        program.env("INFOTRANSFER_HOME", folder).env("INFOTRANSFER_UNSEEN", "1").env("INFOTRANSFER_SILENT", "1");
-        program
+    fn command(program: &Path, folder: &Path) -> Command {
+        let mut command = Command::new(program);
+        command.env("INFOTRANSFER_HOME", folder).env("INFOTRANSFER_UNSEEN", "1").env("INFOTRANSFER_SILENT", "1");
+        command
+    }
+
+    /// The command line, for this copy.
+    fn program(&self) -> Command {
+        Copy::command(&self.program, &self.folder)
     }
 
     /// One command through the command line.
     fn run(&self, words: &[&str]) -> Value {
-        let answer = Copy::program(&self.folder).args(words).output().unwrap().stdout;
+        let answer = self.program().args(words).output().unwrap().stdout;
         serde_json::from_slice(&answer).unwrap()
+    }
+
+    /// One command that takes its text from standard input.
+    fn pipe(&self, words: &[&str], text: &str) -> Value {
+        let mut asked = self.program().args(words).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        // The rest of a text that is far too long is not waited for.
+        let _ = asked.stdin.take().unwrap().write_all(text.as_bytes());
+        serde_json::from_slice(&asked.wait_with_output().unwrap().stdout).unwrap()
+    }
+
+    /// What the stand-in for the window program says next.
+    fn window_says(&self, line: &Value) {
+        fs::OpenOptions::new().write(true).open(self.folder.join("says")).unwrap().write_all(format!("{line}\n").as_bytes()).unwrap();
     }
 
     fn state(&self) -> Value {
@@ -74,14 +108,16 @@ impl Copy {
         self.until("the welcome window is open", |s| s["window"] == "welcome")["window_pid"].to_string()
     }
 
-    fn processor_time(&self) -> String {
-        shell(&format!("ps -o cputime= -p {}", self.app.id()))
+    /// In hundredths of a second.
+    fn processor_time(&self) -> u32 {
+        let time = shell(&format!("ps -o cputime= -p {}", self.app.id()));
+        time.replace([':', '.'], "").parse().unwrap()
     }
 }
 
 impl Drop for Copy {
     fn drop(&mut self) {
-        let _ = Copy::program(&self.folder).arg("quit").output();
+        let _ = self.program().arg("quit").output();
         sleep(Duration::from_millis(300));
         let _ = self.app.kill();
         let _ = self.app.wait();
@@ -111,7 +147,10 @@ fn it_waits_alone_and_does_nothing() {
     assert!(state["memory_mb"].as_f64().unwrap() < 8.0, "{state:#}");
     let before = copy.processor_time();
     sleep(Duration::from_secs(5));
-    assert_eq!(copy.processor_time(), before);
+    // macOS tells every program about sound outputs that come and go, such as
+    // those of the other tests. That takes 0.3 ms each time.
+    let used = copy.processor_time() - before;
+    assert!(used <= 2, "{used}0 ms");
 }
 
 #[test]
@@ -206,7 +245,7 @@ fn it_never_looks_under_the_pointer_when_the_app_is_named() {
 fn opening_it_again_shows_the_settings_of_the_copy_that_runs() {
     let copy = Copy::start("again", welcomed());
     let start = Instant::now();
-    assert!(Copy::program(&copy.folder).status().unwrap().success());
+    assert!(copy.program().status().unwrap().success());
     assert!(start.elapsed() < Duration::from_secs(2));
     let state = copy.until("the settings are open", |s| s["window"] == "settings");
     assert_eq!(state["pid"], copy.app.id());
@@ -230,7 +269,7 @@ fn quitting_ends_both_programs() {
 fn opening_it_while_it_quits_leaves_a_copy_running() {
     let mut copy = Copy::start("while", welcomed());
     assert_eq!(copy.run(&["quit"])["ok"], true);
-    let next = Copy::program(&copy.folder).stdout(Stdio::null()).spawn().unwrap();
+    let next = copy.program().stdout(Stdio::null()).spawn().unwrap();
     copy.app.wait().unwrap();
     let old = std::mem::replace(&mut copy.app, next).id();
     let state = copy.until("the new copy answers", |s| s["ok"] == true);
@@ -288,4 +327,123 @@ fn a_box_can_be_drawn_only_while_the_key_is_held() {
     copy.run(&["key", "up"]);
     let state = copy.within(20.0, "the box was looked at", |s| s["looking"] == false);
     assert_eq!(state["status"], "idle");
+}
+
+/// Stands in for the window program: hears nothing, and says what a test writes into a pipe.
+const WINDOW: (&str, &str) = ("Helpers/InfoTransfer", "exec cat <> \"$INFOTRANSFER_HOME/says\"");
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
+fn a_box_that_escape_ended_is_not_read() {
+    let copy = Copy::start_with("given-up", welcomed(), Some(WINDOW));
+    copy.run(&["key", "down", &format!("pid={}", copy.app.id())]);
+    copy.until("the hint is up", |s| s["holding"] == true && s["window_pid"] != 0);
+    copy.window_says(&json!({ "do": "drawing" }));
+    sleep(Duration::from_millis(200));
+    assert_eq!(copy.run(&["key", "escape"])["taken"], true);
+    copy.run(&["key", "up"]);
+    copy.window_says(&json!({ "do": "drew", "box": [[0, 0], [1, 1]] }));
+    // Looking at a box ends with a notice when there is nothing in it.
+    for _ in 0..40 {
+        let state = copy.state();
+        assert_eq!((&state["looking"], &state["notice"], &state["status"]), (&json!(false), &Value::Null, &json!("idle")));
+        sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
+fn a_wish_that_took_long_does_not_come_after_escape_or_a_newer_one() {
+    let copy = Copy::start_with("late", welcomed(), Some(WINDOW));
+    let copied = |number: u32| copy.window_says(&json!({ "answer": number, "text": "This was copied a while ago." }));
+    for newer in [&["key", "escape"][..], &["read", LONG]] {
+        std::thread::scope(|all| {
+            let wish = all.spawn(|| copy.run(&["read-clipboard"]));
+            sleep(Duration::from_millis(500));
+            let answer = copy.run(newer);
+            assert!(answer["taken"] == true || newer[0] == "read", "Escape was given to the app in front");
+            copied(if newer[0] == "read" { 2 } else { 1 });
+            assert_eq!(wish.join().unwrap()["late"], true);
+        });
+        let read = copy.run(&["wait", "for=reading", "seconds=1"])["text"].clone();
+        assert_eq!(read, if newer[0] == "read" { json!(LONG) } else { Value::Null });
+    }
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
+fn a_late_picture_says_nothing_over_a_newer_reading() {
+    let copy = Copy::start_with("cover", welcomed(), Some(("MacOS/Sight", "sleep 1; echo '[]'")));
+    copy.run(&["key", "down", &format!("pid={}", copy.app.id())]);
+    copy.until("the hint is up", |s| s["holding"] == true);
+    copy.run(&["draw", "100", "100", "200", "100"]);
+    copy.run(&["key", "up"]);
+    copy.until("the box is looked at", |s| s["looking"] == true);
+    copy.run(&["read", LONG]);
+    let since = Instant::now();
+    while since.elapsed() < Duration::from_millis(2500) {
+        let state = copy.state();
+        assert_eq!((&state["looking"], &state["notice"]), (&json!(false), &Value::Null));
+        sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
+fn words_light_up_only_in_the_text_that_is_read() {
+    let copy = Copy::start("other", welcomed());
+    copy.run(&["key", "tap", &format!("pid={}", copy.practise())]);
+    copy.until("the practice sentence is read and marked", |s| s["status"] == "reading" && s["marked"] == true);
+    copy.run(&["read", LONG]);
+    copy.until("the new text is heard", |s| s["text"] == LONG && s["word"]["from"].as_u64() > Some(3));
+    for _ in 0..20 {
+        let state = copy.state();
+        assert!(state["marked"] == false && LONG.contains(state["bar_text"].as_str().unwrap_or("nothing")), "{state:#}");
+        sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
+fn a_hanging_window_program_is_replaced_when_a_window_is_wanted() {
+    let copy = Copy::start("replace", welcomed());
+    let old = copy.read_long()["window_pid"].clone();
+    shell(&format!("kill -STOP {old}"));
+    // More than fits in the pipe to it.
+    for _ in 0..200 {
+        copy.run(&["read", LONG]);
+    }
+    let asked = Instant::now();
+    // This opens the app again, as a second click in the Finder does.
+    assert!(copy.program().status().unwrap().success());
+    assert!(asked.elapsed() < Duration::from_secs(6), "it took {:?}", asked.elapsed());
+    let state = copy.until("the settings are open", |s| s["window"] == "settings");
+    assert_ne!(state["window_pid"], old);
+    assert_eq!(state["status"], "reading");
+    copy.within(4.0, "the old one is gone", |_| !is_running(&old));
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
+fn quitting_also_ends_a_window_program_that_was_let_go() {
+    let copy = Copy::start("let-go", welcomed());
+    let old = copy.read_long()["window_pid"].clone();
+    shell(&format!("kill -STOP {old}"));
+    copy.run(&["show", "settings"]);
+    copy.run(&["quit"]);
+    sleep(Duration::from_millis(700));
+    assert!(!is_running(&old));
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
+fn a_text_that_is_too_long_is_called_too_long() {
+    let copy = Copy::start("too-long", welcomed());
+    for size in [500_000, 1_000_000, 8_000_000] {
+        let answer = copy.pipe(&["read", "-"], &"word ".repeat(size));
+        assert_eq!((&answer["ok"], &answer["error"]), (&json!(false), &json!("This text is too long to read in one go. Select a part of it.")));
+    }
+    drop(copy);
+    let closed = Copy::command(Path::new(APP), Path::new("target/t/too-long")).args(["read", "hello"]).output().unwrap().stdout;
+    assert_eq!(serde_json::from_slice::<Value>(&closed).unwrap()["error"], "InfoTransfer is not open");
 }

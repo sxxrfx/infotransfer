@@ -12,7 +12,8 @@ enum Stage {
             wideUntil = CACurrentMediaTime() + 3.5
             after(3.6, show)
         }
-        if state.holding, !before.holding { Veil.shared.show() } else if !state.holding, !Veil.shared.isDrawing { Veil.shared.hide() }
+        // Letting go of the key leaves a box that is being drawn; Escape ends that too.
+        if state.holding, !before.holding { Veil.shared.show() } else if !state.holding, !state.drawing { Veil.shared.hide() }
 
         let picture = state.busy && state.picture
         if picture, scrolls == nil {

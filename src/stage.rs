@@ -131,6 +131,7 @@ impl App {
             "may_see_screen": crate::mac::may_see_screen(),
             "login": self.login,
             "holding": hands.holding,
+            "drawing": hands.drawing,
             "looking": hands.looking,
             "resting": self.is_resting(),
             "in_place": self.is_in_place(),

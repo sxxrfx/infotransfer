@@ -18,7 +18,7 @@ enum Core {
         var maySeeText = false, maySeeScreen = false, login: Bool?
         /// The permission that the notice is about.
         var missing: String?
-        var holding = false, looking = false, resting = false
+        var holding = false, drawing = false, looking = false, resting = false
         /// The words light up in the app they came from.
         var inPlace = false
         var picture = false

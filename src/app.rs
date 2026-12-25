@@ -2,7 +2,7 @@
 //! line, and starts the window program when there is something to show.
 
 use crate::command::{Core, Options, finish, first_version, folder};
-use crate::eyes::{self, Found, NOTHING};
+use crate::eyes::{self, Found};
 use crate::face::{self, Face};
 use crate::hands::Hands;
 use crate::mac::{self, Lane, Rect, Tap, Wish};
@@ -98,14 +98,14 @@ pub fn run() -> i32 {
         std::thread::spawn(move || line::listen(listener, answer));
     }
     mac::answer_wishes(|wish| match wish {
-        Wish::Reopen => later(|app| app.show("settings", 1)),
+        Wish::Reopen => face::show("settings"),
         Wish::Quit => later(App::quit),
     });
     // macOS says that the list changed a moment before the answer does.
     mac::when_announced("com.apple.accessibility.api", || after(0.4, App::permission));
     later(move |app| {
         if !welcomed {
-            app.show("welcome", 1);
+            face::show("welcome");
             sight::prepare();
         } else if !allowed && !unseen {
             app.tell(eyes::NO_TEXT_PERMISSION);
@@ -174,7 +174,7 @@ impl App {
     fn quit(&mut self) {
         CLOSING.store(true, SeqCst);
         self.drive(false).ok();
-        mac::end(self.face.app);
+        self.face.all().for_each(mac::end);
         std::process::exit(0);
     }
 
@@ -242,18 +242,12 @@ fn login(on: Option<bool>) -> Result<Value, String> {
     Ok(json!({ "on": now }))
 }
 
-/// Reads a text the way the key would, and answers with it.
-fn read(found: Option<Found>, size: Option<Value>) -> Result<Value, String> {
-    let Some(found) = found else {
-        wait(|app| app.tell(NOTHING))?;
-        return Err(NOTHING.into());
-    };
-    wait(move |app| {
-        app.cancel();
-        app.read(Arc::new(found), size, false);
-        app.refresh();
-        json!({ "text": app.core.state()["text"] })
-    })
+/// Reads a text the way the key would, and answers with it. Finding it can
+/// take a moment; what the user does meanwhile comes first.
+fn read(size: Option<Value>, find: impl FnOnce(i32) -> Result<Option<Found>, String>) -> Result<Value, String> {
+    let (number, face) = wait(|app| (app.ask(), app.face.app))?;
+    let found = find(face);
+    wait(move |app| app.answer(number, found, size))?
 }
 
 /// Runs one command, from the command line or from a window.
@@ -263,6 +257,10 @@ pub fn answer(request: &Value) -> Value {
     }
     match command(request) {
         Some(answer) => finish(answer),
+        None if matches!(request["do"].as_str(), Some("read" | "sample")) => {
+            let request = request.clone();
+            wait(move |app| app.read_alone(&request)).unwrap_or_else(|problem| finish(Err(problem)))
+        }
         None => CORE.get().map_or(Value::Null, |core| core.run(request)),
     }
 }
@@ -282,17 +280,16 @@ fn command(request: &Value) -> Option<Result<Value, String>> {
     Some(match text("do")? {
         "state" => state(),
         "stop" => wait(App::stop).map(|()| Value::Null),
-        "read-selection" => eyes::selection(pid.unwrap_or_else(mac::front_app)).map_err(String::from).and_then(|found| read(found, None)),
+        "read-selection" => read(None, |_| Ok(eyes::selection(pid.unwrap_or_else(mac::front_app))?)),
         "read-clipboard" => clipboard(),
         "read-point" => (|| {
-            let (place, face) = ([number("x")?, number("y")?], wait(|app| app.face.app)?);
-            let found = match eyes::block(place, pid, true)? {
-                None => sight::page(place, pid, true, face)?,
-                found => found,
-            };
-            read(found, Some(request["size"].clone()).filter(|s| !s.is_null()))
+            let place = [number("x")?, number("y")?];
+            read(Some(request["size"].clone()).filter(|s| !s.is_null()), |face| match eyes::block(place, pid, true)? {
+                None => Ok(sight::page(place, pid, true, face)?),
+                found => Ok(found),
+            })
         })(),
-        "read-area" => (|| read(sight::read(rect()?, None, 0, wait(|app| app.face.app)?)?, None))(),
+        "read-area" => rect().and_then(|area| read(None, |face| Ok(sight::read(area, None, 0, face)?))),
         "key" => {
             let what = text("what").unwrap_or("tap").to_string();
             wait(move |app| app.key(&what, pid)).and_then(|answer| answer)
@@ -333,24 +330,21 @@ fn command(request: &Value) -> Option<Result<Value, String>> {
 }
 
 fn clipboard() -> Result<Value, String> {
-    let copied = face::ask(json!({ "do": "clipboard" }))?;
-    let problem = match copied["text"].as_str() {
-        _ if copied["hidden"] == true => Some(eyes::PASSWORD),
-        None => Some("Nothing readable has been copied."),
-        Some(text) if text.trim().is_empty() => Some("Nothing readable has been copied."),
-        _ => None,
-    };
+    let number = wait(App::ask)?;
+    let copied = face::ask(json!({ "do": "clipboard" }));
     wait(move |app| {
-        if let Some(problem) = problem {
-            return app.tell(problem);
+        if !app.core.reader.is_current(number) {
+            return Ok(json!({ "late": true }));
         }
         app.cancel();
-        // Copied text is nowhere on the screen, so there is no more of it either.
-        app.hands.reading = None;
-        app.core.run(&json!({ "do": "read", "text": copied["text"] }));
-        app.refresh();
-    })?;
-    Ok(Value::Null)
+        let copied = copied?;
+        match copied["text"].as_str() {
+            _ if copied["hidden"] == true => app.tell(eyes::PASSWORD),
+            Some(text) if !text.trim().is_empty() => _ = app.read_alone(&json!({ "do": "read", "text": text })),
+            _ => app.tell("Nothing readable has been copied."),
+        }
+        Ok(Value::Null)
+    })?
 }
 
 fn state() -> Result<Value, String> {

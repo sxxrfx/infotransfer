@@ -275,7 +275,6 @@ final class Veil: NSView {
     static let shared = Veil(frame: .zero)
     private lazy var panel = Floating(self)
     private var start: CGPoint?, box = CGRect.zero
-    var isDrawing: Bool { start != nil }
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -290,12 +289,13 @@ final class Veil: NSView {
 
     func hide() {
         guard panel.isVisible else { return }
-        start = nil
+        (start, box) = (nil, .zero)
         panel.orderOut(nil)
     }
 
     /// Draws a box the way the pointer would, for the command line.
     func pretend(_ box: CGRect) {
+        panel.setFrame(Floating.screen(at: flip(box).origin).frame, display: true)
         let from = panel.convertPoint(fromScreen: flip(CGRect(origin: box.origin, size: .zero)).origin)
         let to = CGPoint(x: from.x + box.width, y: from.y - box.height)
         for (kind, place) in [(.leftMouseDown, from), (.leftMouseDragged, to), (.leftMouseUp, to)] as [(NSEvent.EventType, CGPoint)] {
@@ -326,6 +326,6 @@ final class Veil: NSView {
     override func draw(_ dirty: NSRect) {
         // Fully clear windows let clicks through.
         bounds.fill(NSColor.black.withAlphaComponent(0.02))
-        if isDrawing { box.outline(Sakura.pink, round: 6, thick: 2.5) }
+        if start != nil { box.outline(Sakura.pink, round: 6, thick: 2.5) }
     }
 }

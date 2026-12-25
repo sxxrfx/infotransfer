@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::LazyLock;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
 /// What the user did in a window, one thing after the other.
@@ -21,6 +21,8 @@ pub struct Face {
     lines: Option<Sender<String>>,
     /// Its process number, or 0.
     pub app: i32,
+    /// Earlier ones that were let go and have not ended yet.
+    leaving: Vec<i32>,
     /// Counts the starts, so that news about an old one can be recognised.
     turn: u64,
     questions: u64,
@@ -45,11 +47,20 @@ impl Face {
 
     /// Lets it end by itself.
     pub fn end(&mut self) {
+        self.leaving.extend(Some(self.app).filter(|app| *app != 0));
         (self.lines, self.window, self.app) = (None, None, 0);
         self.waiting.clear();
     }
 
+    /// Every window program that still runs.
+    pub fn all(&self) -> impl Iterator<Item = i32> {
+        self.leaving.iter().copied().chain(Some(self.app).filter(|app| *app != 0))
+    }
+
     fn ask(&mut self, mut question: Value, answer: Sender<Value>) {
+        if !self.is_open() {
+            return;
+        }
         self.questions += 1;
         question["ask"] = json!(self.questions);
         self.waiting.insert(self.questions, answer);
@@ -80,12 +91,11 @@ impl App {
         (self.hands.drawing, self.stage.hovered) = (false, false);
         self.refresh();
     }
+}
 
-    pub fn show(&mut self, window: &'static str, step: u64) {
-        self.start_face();
-        self.refresh();
-        self.face.ask(json!({ "do": "show", "window": window, "step": step }), channel().0);
-    }
+/// Opens a window, for the main thread, which must not wait for it.
+pub fn show(window: &'static str) {
+    std::thread::spawn(move || ask(json!({ "do": "show", "window": window, "step": 1 })));
 }
 
 /// Looks after one run of the window program, on a thread of its own.
@@ -95,9 +105,7 @@ fn attend(turn: u64, inbox: &Receiver<String>) {
     let Ok(mut child) = started else { return later(move |app| app.face_ended(turn)) };
     let app = child.id() as i32;
     later(move |all| {
-        if turn == all.face.turn && all.face.is_open() {
-            all.face.app = app;
-        }
+        if turn == all.face.turn && all.face.is_open() { all.face.app = app } else { all.face.leaving.push(app) }
     });
     if let Some(out) = child.stdout.take() {
         std::thread::spawn(move || {
@@ -105,19 +113,23 @@ fn attend(turn: u64, inbox: &Receiver<String>) {
             later(move |app| app.face_ended(turn));
         });
     }
-    if let Some(mut input) = child.stdin.take() {
-        while let Ok(line) = inbox.recv() {
-            if writeln!(input, "{line}").is_err() {
-                break;
-            }
-        }
-        leave(child, input);
+    if let Some(input) = child.stdin.take() {
+        // One that hangs does not read, and writing to it waits for ever once the pipe is full.
+        let (pass, lines) = sync_channel(1000);
+        std::thread::spawn(move || write(input, &lines));
+        while inbox.recv().is_ok_and(|line| pass.try_send(line).is_ok()) {}
+        drop(pass);
+        leave(child);
     }
+    later(move |all| all.face.leaving.retain(|leaving| *leaving != app));
 }
 
-/// A closed line tells it to end; if it hangs, it is ended.
-fn leave(mut child: Child, input: ChildStdin) {
-    drop(input);
+fn write(mut input: ChildStdin, lines: &Receiver<String>) {
+    while lines.recv().is_ok_and(|line| writeln!(input, "{line}").is_ok()) {}
+}
+
+/// Its line is closed, which tells it to end; if it hangs, it is ended.
+fn leave(mut child: Child) {
     for _ in 0..20 {
         if matches!(child.try_wait(), Ok(Some(_))) {
             return;
@@ -146,7 +158,10 @@ fn heard(line: &str) {
             app.stage.hovered = on;
             app.refresh();
         }),
-        Some("drawing") => later(|app| app.hands.drawing = true),
+        Some("drawing") => later(|app| {
+            app.hands.drawing = app.hands.holding;
+            app.refresh();
+        }),
         Some("drew") => later(move |app| app.drew(serde_json::from_value(said["box"].clone()).ok())),
         // The letters of a picture do not move along when the user scrolls.
         Some("lose") => later(|app| {
@@ -161,20 +176,42 @@ fn heard(line: &str) {
 
 /// Asks the window program something, starting it if needed. Not for the main thread.
 pub fn ask(question: Value) -> Result<Value, String> {
-    let (give, answer) = channel();
     // Whoever asks how things are should hear it soon, even when the window hangs.
-    let patience = Duration::from_secs(if question["do"] == "state" { 1 } else { 5 });
-    later(move |app| {
-        app.start_face();
-        app.refresh();
-        app.face.ask(question, give);
-    });
-    let mut answer = answer.recv_timeout(patience).map_err(|_| "the window did not answer".to_string())?;
+    let patience = match question["do"].as_str() {
+        Some("state") => 1,
+        Some("show" | "clipboard") => 3,
+        _ => 5,
+    };
+    let old = wait(|app| app.face.is_open().then_some(app.face.turn))?;
+    let mut answer = ask_once(question.clone(), patience);
+    // One that ran before and hangs now is replaced, once.
+    if answer.is_none()
+        && patience == 3
+        && let Some(old) = old
+    {
+        later(move |app| {
+            if app.face.turn == old {
+                app.face.end();
+            }
+        });
+        answer = ask_once(question, 5);
+    }
+    let mut answer = answer.ok_or("the window did not answer")?;
     if let Some(problem) = answer["error"].as_str() {
         return Err(problem.into());
     }
     answer.as_object_mut().map(|all| all.remove("answer"));
     Ok(answer)
+}
+
+fn ask_once(question: Value, patience: u64) -> Option<Value> {
+    let (give, answer) = channel();
+    later(move |app| {
+        app.start_face();
+        app.refresh();
+        app.face.ask(question, give);
+    });
+    answer.recv_timeout(Duration::from_secs(patience)).ok()
 }
 
 /// Waits until everything the user did in a window so far has been done.
