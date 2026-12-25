@@ -1,5 +1,6 @@
 //! What the user chose. Saving never leaves a moment where a good copy is missing.
 
+use crate::page::Size;
 use crate::text::Entry;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -15,22 +16,12 @@ pub enum Key {
     Fn,
 }
 
-/// What the key does when nothing is selected.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Mode {
-    #[default]
-    Point,
-    Pick,
-    Area,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub key: Key,
-    pub mode: Mode,
-    pub carry_on: bool,
+    /// How much a tap reads when nothing is selected.
+    pub begin: Size,
     pub speed: f32,
     /// Seconds of silence added between paragraphs.
     pub silence: f32,
@@ -46,8 +37,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             key: Key::Option,
-            mode: Mode::Point,
-            carry_on: false,
+            begin: Size::Paragraph,
             speed: 1.25,
             silence: 0.5,
             softer: true,
@@ -239,7 +229,8 @@ mod tests {
         assert_eq!(change(r#"{"speed": 9}"#).unwrap().speed, 2.0);
         assert!(change(r#"{"speed": "fast"}"#).is_err());
         assert!(change(r#"{"sped": 1}"#).unwrap_err().contains("sped"));
-        assert!(change(r#"{"mode": "pick"}"#).unwrap().mode == Mode::Pick);
+        assert_eq!(change(r#"{"begin": "page"}"#).unwrap().begin, Size::Page);
+        assert!(change(r#"{"begin": "chapter"}"#).is_err());
     }
 
     #[test]

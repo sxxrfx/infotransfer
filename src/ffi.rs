@@ -125,13 +125,12 @@ pub extern "C" fn it_is_current(request: u64) -> bool {
 }
 
 /// # Safety
-/// `text` must be null or a C string.
+/// `request` must be a C string holding JSON, the same as for `read`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn it_prepare(text: *const c_char) {
+pub unsafe extern "C" fn it_prepare(request: *const c_char) {
     if let Some(core) = CORE.get() {
-        core.reader.wake();
         // SAFETY: promised by the caller.
-        core.reader.prepare(unsafe { borrow(text) });
+        core.prepare(&serde_json::from_str(unsafe { borrow(request) }).unwrap_or_default());
     }
 }
 

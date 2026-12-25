@@ -43,7 +43,7 @@ const FIRST: usize = 100;
 const LATER: usize = 200;
 const MOST: usize = 300;
 
-fn length16(text: &str) -> usize {
+pub fn length16(text: &str) -> usize {
     text.chars().map(char::len_utf16).sum()
 }
 
@@ -60,7 +60,7 @@ fn ends_sentence(text: &str) -> bool {
 }
 
 /// Paragraphs as ranges of the text, each with the silence after it.
-fn paragraphs(text: &str) -> Vec<(Range<usize>, Gap)> {
+pub fn paragraphs(text: &str) -> Vec<(Range<usize>, Gap)> {
     let mut lines = Vec::new();
     let mut at = 0;
     for line in text.split_inclusive(['\n', '\r', '\u{2028}', '\u{2029}', '\u{0b}', '\u{0c}']) {
@@ -110,7 +110,7 @@ const TITLES: &[&str] = &[
 ];
 
 /// Places inside a paragraph where a sentence ends, as byte offsets.
-fn sentence_ends(text: &str) -> Vec<usize> {
+pub fn sentence_ends(text: &str) -> Vec<usize> {
     let mut out = Vec::new();
     let mut rest = text.char_indices().peekable();
     while let Some((i, c)) = rest.next() {
@@ -783,7 +783,7 @@ fn web_address(core: &str) -> Option<String> {
 }
 
 /// Splits marks off both ends of a written word.
-fn trim(word: &str) -> (&str, &str, &str) {
+pub fn trim(word: &str) -> (&str, &str, &str) {
     // Footnotes stuck to a word, as in "city.[12]".
     let mut body = word;
     while let Some(start) = body.strip_suffix(']').and_then(|b| b.rfind('[')) {

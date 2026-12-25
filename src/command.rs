@@ -1,11 +1,13 @@
 //! The one set of commands. The windows, the key and the command line all use it.
 
+use crate::page::{Page, Passage, Size, byte_at, find_again};
 use crate::player::{Queue, Speakers};
 use crate::reader::{Reader, Status, Timing};
 use crate::settings::{SPEEDS, Settings, Store};
 use crate::speaker::Heart;
-use crate::text::Entry;
+use crate::text::{Entry, length16};
 use serde_json::{Map, Value, json};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -16,24 +18,26 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
     ("read", &["text"], "Read a text aloud; - takes it from standard input"),
     ("read-selection", &["pid"], "Read what is selected in the front app, or in the app with this process number"),
     ("read-clipboard", &[], "Read what was copied"),
-    ("read-point", &["x", "y"], "Read the paragraph at a place on the screen"),
+    ("read-point", &["x", "y", "size"], "Read what is at a place on the screen: a sentence, paragraph, section or page"),
     ("read-area", &["x", "y", "width", "height"], "Read the text in a part of the screen, pictures included"),
-    ("sections", &["pid"], "List the sections of the front window"),
-    ("read-section", &["number"], "Read one section from the last list"),
+    ("less", &[], "Read less: a word, a sentence, a paragraph, a section or the page"),
+    ("more", &[], "Read more, going on from the same word"),
+    ("size", &["name"], "Read this much; the same size again starts it over"),
+    ("again", &[], "Read the last piece again"),
     ("pause", &[], "Pause"),
     ("resume", &[], "Go on"),
     ("stop", &[], "Stop"),
     ("faster", &[], "Read a little faster"),
     ("slower", &[], "Read a little slower"),
     ("sample", &[], "Hear the voice as it is set now"),
-    ("set", &["name", "value"], "Change settings, for example: set speed=1.5 mode=pick"),
+    ("set", &["name", "value"], "Change settings, for example: set speed=1.5 begin=page"),
     ("say-as", &["word", "say"], "Teach a word"),
     ("forget", &["word"], "Forget a taught word"),
     ("key", &["what"], "Act as the reading key: down, up or tap"),
     ("show", &["window", "step"], "Open welcome or settings"),
     ("close", &[], "Close the open window"),
-    ("press", &["name"], "Press a button or choice in the open window by its name"),
-    ("screenshot", &["path", "window"], "Save a picture of the open window or the caption"),
+    ("press", &["name"], "Press a button or choice in the open window or the reading bar by its name"),
+    ("screenshot", &["path", "window"], "Save a picture of the open window, the bar or the marks"),
     ("drive", &["on"], "Start or stop cua-driver, for clicking in other apps"),
     ("wait", &["for", "seconds"], "Wait until it is idle, reading or paused"),
     ("quit", &[], "Quit"),
@@ -46,8 +50,73 @@ pub type Native = Box<dyn Fn(&Value) -> Value + Send + Sync>;
 /// Called whenever the windows should look again.
 pub type Changed = Arc<dyn Fn() + Send + Sync>;
 
+/// What is being read, or was read last, and the page it is part of.
+struct Scope {
+    id: u64,
+    /// What the reading was started with; the same selection again means pause.
+    asked: String,
+    page: Page,
+    /// Whether `page` is all there is, or only the piece known so far.
+    whole: bool,
+    /// The piece the user chose, and where the reading began.
+    own: Range<usize>,
+    start: usize,
+    /// `None` is the chosen piece itself.
+    size: Option<Size>,
+    /// Begun by pointing, so there is no chosen piece to go back to.
+    pointed: bool,
+}
+
+impl Scope {
+    fn new(request: &Value) -> Result<Self, String> {
+        let text = request["text"].as_str().ok_or("text is missing")?;
+        let size: Option<Size> = serde_json::from_value(request["size"].clone()).map_err(|_| "there is no such size")?;
+        let page = Page::new(text, &places(&request["heads"]));
+        let at = byte_at(text, request["at"].as_u64().unwrap_or(0) as usize);
+        let own = size.map_or(0..text.len(), |size| page.cut(at, size.min(Size::Paragraph)));
+        let mut scope = Scope { id: 0, asked: text.into(), whole: request["whole"] == true, start: own.start, own, size, pointed: size.is_some(), page };
+        scope.settle();
+        Ok(scope)
+    }
+
+    /// On a small page some sizes are the same; then the one on offer counts.
+    fn settle(&mut self) {
+        let sizes = self.sizes();
+        if self.pointed && !sizes.contains(&self.size) {
+            self.size = sizes.iter().find(|s| **s > self.size).or(sizes.last()).copied().flatten();
+        }
+    }
+
+    fn sizes(&self) -> Vec<Option<Size>> {
+        let all = if self.whole { self.page.sizes() } else { vec![Size::Word, Size::Sentence, Size::Paragraph, Size::Section, Size::Page] };
+        match (self.pointed, self.whole) {
+            (true, _) => all.into_iter().map(Some).collect(),
+            (_, false) => vec![],
+            _ if self.own.len() == self.page.cut(0, Size::Page).len() => vec![],
+            _ => [None].into_iter().chain(all.into_iter().filter(|s| *s >= Size::Paragraph).map(Some)).collect(),
+        }
+    }
+
+    fn passage(&self, at: usize) -> Passage {
+        Passage { text: self.page.text.clone(), range: self.size.map_or(self.own.clone(), |size| self.page.cut(at, size)) }
+    }
+
+    fn start16(&self) -> usize {
+        length16(&self.page.text[..self.start])
+    }
+}
+
+fn places(list: &Value) -> Vec<usize> {
+    list.as_array().into_iter().flatten().filter_map(|at| at.as_u64().map(|at| at as usize)).collect()
+}
+
+fn size_name(size: Option<Size>) -> Value {
+    size.map_or(json!("selection"), |size| json!(size))
+}
+
 pub struct Core {
     pub reader: Reader,
+    scope: Mutex<Option<Scope>>,
     store: Store,
     settings: Mutex<Settings>,
     native: Native,
@@ -86,11 +155,87 @@ impl Core {
         if let Some(repaired) = repaired {
             reader.tell(repaired);
         }
-        Core { reader, store, settings: Mutex::new(settings), native, changed }
+        Core { reader, scope: Mutex::new(None), store, settings: Mutex::new(settings), native, changed }
     }
 
     fn settings(&self) -> MutexGuard<'_, Settings> {
         self.settings.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn scope(&self) -> MutexGuard<'_, Option<Scope>> {
+        self.scope.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Gets ready for a `read` that is likely to follow.
+    pub fn prepare(&self, request: &Value) {
+        self.reader.wake();
+        if let Ok(scope) = Scope::new(request) {
+            self.reader.prepare(scope.passage(scope.start), scope.start16());
+        }
+    }
+
+    fn read(&self, request: &Value) -> Result<Value, String> {
+        if request["request"].as_u64().is_some_and(|number| !self.reader.is_current(number)) {
+            return Ok(json!({ "late": true }));
+        }
+        let mut now = self.scope();
+        let same = now.as_ref().is_some_and(|now| request["text"] == now.asked && !now.pointed);
+        if request["tap"] == true && same && self.is_busy() {
+            self.reader.toggle();
+            return Ok(Value::Null);
+        }
+        let mut scope = Scope::new(request)?;
+        self.reader.read(scope.passage(scope.start), scope.start16())?;
+        scope.id = now.as_ref().map_or(1, |now| now.id + 1);
+        let id = scope.id;
+        *now = Some(scope);
+        Ok(json!({ "reading": id }))
+    }
+
+    /// The page around what is being read has been found.
+    fn around(&self, request: &Value) -> Result<Value, String> {
+        let mut now = self.scope();
+        let Some(scope) = now.as_mut().filter(|now| request["reading"] == now.id && !now.whole) else {
+            return Ok(json!({ "late": true }));
+        };
+        let text = request["text"].as_str().ok_or("text is missing")?;
+        let found = find_again(&scope.page.text, text, request["at"].as_u64().unwrap_or(0) as usize).ok_or("this text is not on that page")?;
+        let old = &scope.page.text;
+        let start = |at: usize| byte_at(text, found.get(length16(&old[..at])).copied().unwrap_or(0));
+        let end = |at: usize| byte_at(text, found[length16(&old[..at]).max(1) - 1] + 1);
+        (scope.own, scope.start) = (start(scope.own.start)..end(scope.own.end), start(scope.start));
+        (scope.page, scope.whole) = (Page::new(text, &places(&request["heads"])), true);
+        scope.settle();
+        let passage = scope.passage(scope.start);
+        // A short heading can be over before the rest of its page is known.
+        let ended = scope.own.end;
+        if !self.reader.grow(passage.clone(), Some(found)) && passage.range.end > ended {
+            self.reader.read(passage, length16(&text[..ended]))?;
+        }
+        Ok(json!({ "sizes": scope.sizes().into_iter().map(size_name).collect::<Vec<_>>() }))
+    }
+
+    /// Reads another size of the same text. More goes on from the same word.
+    fn resize(&self, choose: impl FnOnce(&[Option<Size>], usize) -> Result<usize, String>) -> Result<Value, String> {
+        let mut now = self.scope();
+        let scope = now.as_mut().ok_or("nothing has been read yet")?;
+        let sizes = scope.sizes();
+        let old = sizes.iter().position(|s| *s == scope.size).ok_or("this text has no other sizes")?;
+        let new = choose(&sizes, old)?;
+        let at = byte_at(&scope.page.text, self.reader.snapshot().at);
+        let before = scope.passage(at).range;
+        scope.size = sizes[new];
+        let passage = scope.passage(at);
+        let on = new > old && self.is_busy();
+        let holds = passage.range.start <= before.start && passage.range.end >= before.end;
+        if on && holds && self.reader.grow(passage.clone(), None) {
+            self.reader.resume();
+        } else {
+            let from = if on { at } else { passage.range.start };
+            self.reader.read(passage.clone(), length16(&scope.page.text[..from]))?;
+        }
+        scope.start = passage.range.start;
+        Ok(json!({ "size": size_name(scope.size) }))
     }
 
     fn change(&self, edit: impl FnOnce(&Settings) -> Result<Settings, String>) -> Result<Value, String> {
@@ -111,15 +256,22 @@ impl Core {
     /// Everything the core knows.
     pub fn state(&self) -> Value {
         let now = self.reader.snapshot();
-        let said = now.text.as_deref().zip(now.word.clone()).map(|(text, word)| {
-            let units: Vec<u16> = text.encode_utf16().skip(word.start).take(word.len()).collect();
+        let said = now.passage.as_ref().zip(now.word.clone()).map(|(passage, word)| {
+            let units: Vec<u16> = passage.text.encode_utf16().skip(word.start).take(word.len()).collect();
             json!({ "from": word.start, "to": word.end, "text": String::from_utf16_lossy(&units) })
         });
+        let scope = self.scope();
+        let sizes = scope.as_ref().map(Scope::sizes).unwrap_or_default();
         json!({
             "ok": true,
             "status": now.status,
-            "text": now.text.as_deref(),
+            "text": now.passage.as_ref().map(Passage::as_str),
+            // Where that text starts in its page; words are counted in the page too.
+            "from": now.passage.as_ref().map(Passage::start16),
             "word": said,
+            "size": scope.as_ref().filter(|_| !sizes.is_empty()).map(|s| size_name(s.size)),
+            "sizes": sizes.into_iter().map(size_name).collect::<Vec<_>>(),
+            "reading": scope.as_ref().map(|s| s.id),
             "notice": now.notice,
             "first_sound_ms": now.first_sound.map(|d| (d.as_secs_f64() * 1e4).round() / 10.0),
             "voice_in_memory": now.awake,
@@ -155,12 +307,18 @@ impl Core {
                 }
                 Ok(state)
             }
-            "read" => {
-                if request["request"].as_u64().is_some_and(|number| !self.reader.is_current(number)) {
-                    return Ok(json!({ "late": true }));
-                }
-                let text = text("text")?;
-                if request["tap"] == true { self.reader.tap(text)? } else { self.reader.read(text)? }
+            "read" => self.read(request),
+            "around" => self.around(request),
+            "less" => self.resize(|_, now| now.checked_sub(1).ok_or("this is the smallest size".into())),
+            "more" => self.resize(|all, now| Some(now + 1).filter(|n| *n < all.len()).ok_or("this is all there is".into())),
+            "size" => {
+                let name = text("name")?;
+                self.resize(|all, _| all.iter().position(|s| size_name(*s) == name).ok_or(format!("{name} is not on offer here")))
+            }
+            "again" => {
+                let scope = self.scope();
+                let scope = scope.as_ref().ok_or("nothing has been read yet")?;
+                self.reader.read(scope.passage(scope.start), scope.start16())?;
                 done
             }
             "pause" => {
@@ -177,6 +335,7 @@ impl Core {
             }
             "stop" => {
                 self.reader.stop();
+                *self.scope() = None;
                 // The screen may still be waiting for a choice.
                 (self.native)(request);
                 done
@@ -186,8 +345,7 @@ impl Core {
                 done
             }
             "sample" => {
-                self.reader.tap(SAMPLE)?;
-                done
+                self.read(&json!({ "text": SAMPLE, "tap": true }))
             }
             "faster" | "slower" => {
                 let by = if name == "faster" { 0.05 } else { -0.05 };
@@ -269,7 +427,7 @@ pub fn parse(words: &[String]) -> Result<Value, String> {
             }
             _ => {
                 let place = places.next().ok_or_else(|| format!("{name} takes only {}", takes.join(", ")))?;
-                let plain = matches!(*place, "text" | "word" | "say" | "name" | "path" | "for" | "what");
+                let plain = matches!(*place, "text" | "word" | "say" | "name" | "size" | "path" | "for" | "what");
                 out.insert(place.to_string(), if plain { json!(word) } else { value(word) });
             }
         }
@@ -303,7 +461,7 @@ mod tests {
     #[test]
     fn terminal_words_become_commands() {
         assert_eq!(parse(&words("read|5 = five")).unwrap(), json!({"do": "read", "text": "5 = five"}));
-        assert_eq!(parse(&words("set|speed=1.5|mode=pick")).unwrap(), json!({"do": "set", "speed": 1.5, "mode": "pick"}));
+        assert_eq!(parse(&words("set|speed=1.5|begin=page")).unwrap(), json!({"do": "set", "speed": 1.5, "begin": "page"}));
         assert_eq!(parse(&words("say-as|PR|pull request")).unwrap(), json!({"do": "say-as", "word": "PR", "say": "pull request"}));
         assert_eq!(parse(&words("read-area|1|2|30|40")).unwrap()["height"], 40);
         assert!(parse(&words("raed|hello")).unwrap_err().contains("raed"));
@@ -340,6 +498,67 @@ mod tests {
         assert!(core.state()["notice"].as_str().unwrap().contains("could not be saved"));
         assert_eq!(core.state()["settings"]["speed"], 1.5);
         std::fs::remove_file(folder).unwrap();
+    }
+
+    const PAGE: &str = "Spring\n\nIt was warm. The trees bloomed.\n\nSummer\n\nHot days came.";
+
+    /// The sizes on offer, the size in use, and what it covers.
+    fn scope_of(core: &Core) -> (Value, Value, String) {
+        let state = core.state();
+        let scope = core.scope();
+        let scope = scope.as_ref().unwrap();
+        (state["sizes"].clone(), state["size"].clone(), scope.passage(scope.start).as_str().into())
+    }
+
+    #[test]
+    fn a_tap_on_a_paragraph_can_become_less_and_more() {
+        let (core, _) = core("sizes");
+        let all = json!(["word", "sentence", "paragraph", "section", "page"]);
+        let reading = core.run(&json!({"do": "read", "text": "It was warm. The trees bloomed.", "at": 14, "size": "paragraph"}))["reading"].clone();
+        assert_eq!(scope_of(&core), (all.clone(), json!("paragraph"), "It was warm. The trees bloomed.".into()));
+        let page = json!({"do": "around", "reading": reading, "text": PAGE, "heads": [0, 41], "at": 8});
+        assert_eq!(core.run(&page)["sizes"], all);
+        for (step, size, text) in [
+            ("less", "sentence", "It was warm."),
+            ("less", "word", "It"),
+            ("more", "sentence", "It was warm."),
+            ("more", "paragraph", "It was warm. The trees bloomed."),
+            ("more", "section", "Spring\n\nIt was warm. The trees bloomed."),
+            ("more", "page", PAGE),
+        ] {
+            assert_eq!(core.run(&json!({ "do": step }))["size"], size);
+            assert_eq!(scope_of(&core).2, text);
+        }
+        assert_eq!(core.run(&json!({"do": "more"}))["ok"], false);
+        assert_eq!(core.run(&page)["late"], true, "a page is only taken once");
+        core.run(&json!({"do": "stop"}));
+        assert_eq!(core.run(&json!({"do": "less"}))["ok"], false);
+    }
+
+    #[test]
+    fn a_selection_only_grows_when_its_page_is_known() {
+        let (core, _) = core("selection");
+        let reading = core.run(&json!({"do": "read", "text": "warm. The"}))["reading"].clone();
+        assert_eq!((core.state()["sizes"].clone(), core.state()["size"].clone()), (json!([]), Value::Null));
+        assert_eq!(core.run(&json!({"do": "around", "reading": reading, "text": "something else"}))["ok"], false);
+        core.run(&json!({"do": "around", "reading": reading, "text": PAGE, "heads": [0, 41]}));
+        assert_eq!(scope_of(&core), (json!(["selection", "paragraph", "section", "page"]), json!("selection"), "warm. The".into()));
+        core.run(&json!({"do": "size", "name": "section"}));
+        assert_eq!(scope_of(&core).2, "Spring\n\nIt was warm. The trees bloomed.");
+        core.run(&json!({"do": "size", "name": "selection"}));
+        assert_eq!(scope_of(&core).2, "warm. The");
+        assert_eq!(core.run(&json!({"do": "size", "name": "word"}))["ok"], false);
+    }
+
+    #[test]
+    fn a_small_page_offers_only_what_differs() {
+        let (core, _) = core("small");
+        core.run(&json!({"do": "read", "text": "One sentence to try.", "size": "page", "whole": true}));
+        assert_eq!(scope_of(&core).1, "sentence");
+        core.run(&json!({"do": "read", "text": "No heading.\n\nHere at all.", "at": 15, "size": "section", "whole": true}));
+        assert_eq!(scope_of(&core).1, "page");
+        assert_eq!(core.scope().as_ref().unwrap().start, 13, "it starts where the user points");
+        assert_eq!(core.run(&json!({"do": "read", "text": "x", "size": "chapter"}))["ok"], false);
     }
 
     #[test]

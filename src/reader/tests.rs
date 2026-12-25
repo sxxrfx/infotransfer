@@ -97,24 +97,30 @@ impl Bench {
     }
 }
 
+impl Reader {
+    fn say(&self, text: &str) -> Result<(), String> {
+        self.read(Passage::all(text), 0)
+    }
+}
+
 const LINE: &str = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen";
 
 #[test]
 fn a_reading_starts_moves_through_its_words_and_ends() {
     let b = bench(0);
-    b.reader.read("alpha beta gamma").unwrap();
+    b.reader.say("alpha beta gamma").unwrap();
     for letters in [0..5, 6..10, 11..16] {
         b.wait(&format!("{letters:?}"), |s| s.word == Some(letters.clone()));
     }
     b.wait_for(Status::Idle);
-    assert_eq!(b.reader.snapshot().text, None);
+    assert_eq!(b.reader.snapshot().passage, None);
 }
 
 #[test]
 fn reading_is_never_claimed_without_sound() {
     let b = bench(0);
     b.dead.store(true, SeqCst);
-    b.reader.read(LINE).unwrap();
+    b.reader.say(LINE).unwrap();
     let since = Instant::now();
     while b.reader.snapshot().notice.is_none() {
         assert_ne!(b.status(), Status::Reading);
@@ -129,7 +135,7 @@ fn reading_is_never_claimed_without_sound() {
 fn an_output_that_refuses_once_is_opened_again() {
     let b = bench(0);
     b.refuse.store(1, SeqCst);
-    b.reader.read(LINE).unwrap();
+    b.reader.say(LINE).unwrap();
     b.wait_for(Status::Reading);
     assert_eq!(b.reader.snapshot().notice, None);
 }
@@ -137,7 +143,7 @@ fn an_output_that_refuses_once_is_opened_again() {
 #[test]
 fn an_output_that_dies_midway_is_opened_again() {
     let b = bench(0);
-    b.reader.read(&LINE.repeat(3)).unwrap();
+    b.reader.say(&LINE.repeat(3)).unwrap();
     b.wait_for(Status::Reading);
     b.dead.store(true, SeqCst);
     b.wait("a second start", |_| b.starts.load(SeqCst) == 2);
@@ -149,9 +155,9 @@ fn an_output_that_dies_midway_is_opened_again() {
 #[test]
 fn a_notice_goes_away_by_itself_and_on_the_next_reading() {
     let b = bench(0);
-    assert!(b.reader.read("  ").is_err());
+    assert!(b.reader.say("  ").is_err());
     assert!(b.reader.snapshot().notice.is_some());
-    b.reader.read(LINE).unwrap();
+    b.reader.say(LINE).unwrap();
     assert_eq!(b.reader.snapshot().notice, None);
     b.reader.stop();
     b.reader.tell("Something.");
@@ -159,18 +165,63 @@ fn a_notice_goes_away_by_itself_and_on_the_next_reading() {
 }
 
 #[test]
-fn the_same_text_pauses_and_carries_on_where_it_was() {
+fn a_pause_carries_on_where_it_was() {
     let b = bench(0);
-    b.reader.tap(LINE).unwrap();
+    b.reader.say(LINE).unwrap();
     b.wait("the third word", |s| s.word == Some(8..13));
-    b.reader.tap(LINE).unwrap();
+    b.reader.toggle();
     b.wait_for(Status::Paused);
     std::thread::sleep(Duration::from_millis(450));
     assert_eq!(b.reader.snapshot().word, Some(8..13));
-    b.reader.tap("").unwrap();
+    b.reader.toggle();
     b.wait("the fourth word", |s| s.word == Some(14..18));
-    b.reader.tap("other words here").unwrap();
-    b.wait("the other text", |s| s.text.as_deref() == Some("other words here") && s.status == Status::Reading);
+}
+
+/// The loud and the silent stretches that were heard, in milliseconds.
+fn stretches(heard: &[f32]) -> Vec<(bool, usize)> {
+    let mut out: Vec<(bool, usize)> = Vec::new();
+    for v in heard {
+        match out.last_mut() {
+            Some((loud, length)) if *loud == (*v != 0.0) => *length += 1,
+            _ => out.push((*v != 0.0, 1)),
+        }
+    }
+    out.iter().map(|(loud, length)| (*loud, length * 1000 / RATE)).filter(|(_, ms)| *ms > 1).collect()
+}
+
+#[test]
+fn a_word_grows_into_its_page_without_a_break() {
+    let page: Arc<str> = "Title\n\nzero one two three.\n\nfour five.".into();
+    let b = bench(0);
+    let passage = |range| Passage { text: page.clone(), range };
+    b.reader.read(passage(12..15), 12).unwrap();
+    b.wait("the word", |s| s.word == Some(12..15));
+    assert!(b.reader.grow(passage(7..26), None));
+    assert_eq!(b.reader.snapshot().word, Some(12..15), "the word goes on");
+    b.wait("the next word", |s| s.word == Some(16..19));
+    assert!(b.reader.grow(passage(0..38), None));
+    b.wait("the last word", |s| s.word == Some(33..38));
+    b.wait_for(Status::Idle);
+    assert_eq!(b.reader.snapshot().at, 33);
+    let heard = stretches(&lock(&b.heard));
+    let loud: Vec<_> = heard.iter().filter(|s| s.0).collect();
+    assert_eq!(loud.len(), 2, "{heard:?}");
+    let quiet = heard[heard.iter().position(|s| s.0).unwrap() + 1].1;
+    assert!((490..=510).contains(&quiet), "the silence between paragraphs: {heard:?}");
+}
+
+#[test]
+fn a_selection_finds_its_place_in_the_page_while_it_is_read() {
+    let b = bench(0);
+    b.reader.say("two three\nfour").unwrap();
+    b.wait("the second word", |s| s.word == Some(4..9));
+    let page = "one two three\n\nfour five";
+    let places = crate::page::find_again("two three\nfour", page, 0);
+    assert!(b.reader.grow(Passage::all(page), places));
+    assert_eq!(b.reader.snapshot().word, Some(8..13));
+    b.wait("the word after the selection", |s| s.word == Some(20..24));
+    b.wait_for(Status::Idle);
+    assert!(!b.reader.grow(Passage::all(page), None), "an ended reading does not start again by itself");
 }
 
 #[test]
@@ -179,7 +230,7 @@ fn stopping_is_silent_at_once_and_drops_late_work() {
     let request = b.reader.begin();
     b.reader.stop();
     assert!(!b.reader.is_current(request), "Escape must cancel a capture under way");
-    b.reader.read(LINE).unwrap();
+    b.reader.say(LINE).unwrap();
     std::thread::sleep(Duration::from_millis(20));
     b.reader.stop();
     assert_eq!(b.status(), Status::Idle);
@@ -193,7 +244,7 @@ fn a_newer_capture_makes_the_older_one_stale() {
     let b = bench(0);
     let (first, second) = (b.reader.begin(), b.reader.begin());
     assert!(!b.reader.is_current(first) && b.reader.is_current(second));
-    b.reader.read(LINE).unwrap();
+    b.reader.say(LINE).unwrap();
     assert!(!b.reader.is_current(second), "a late result must not interrupt a reading");
 }
 
@@ -201,7 +252,7 @@ fn a_newer_capture_makes_the_older_one_stale() {
 fn quick_changes_of_mind_end_with_the_last_one() {
     let b = bench(3);
     for i in 0..30 {
-        b.reader.read(&format!("text number {i} {LINE}")).unwrap();
+        b.reader.say(&format!("text number {i} {LINE}")).unwrap();
         if i % 3 == 0 {
             b.reader.stop();
         }
@@ -209,20 +260,20 @@ fn quick_changes_of_mind_end_with_the_last_one() {
             b.reader.toggle();
         }
     }
-    b.reader.read("the very last one").unwrap();
+    b.reader.say("the very last one").unwrap();
     b.wait_for(Status::Reading);
-    assert_eq!(b.reader.snapshot().text.as_deref(), Some("the very last one"));
+    assert_eq!(b.reader.snapshot().passage, Some(Passage::all("the very last one")));
     b.wait_for(Status::Idle);
 }
 
 #[test]
 fn prepared_sound_waits_for_the_key_and_then_starts_at_once() {
     let b = bench(40);
-    b.reader.prepare(LINE);
+    b.reader.prepare(Passage::all(LINE), 0);
     std::thread::sleep(Duration::from_millis(90));
     assert_eq!(b.status(), Status::Idle);
     assert!(lock(&b.heard).iter().all(|v| *v == 0.0));
-    b.reader.read(LINE).unwrap();
+    b.reader.say(LINE).unwrap();
     b.wait("a first sound", |s| s.first_sound.is_some());
     let first = b.reader.snapshot().first_sound.unwrap();
     assert!(first < Duration::from_millis(30), "{first:?}");
@@ -232,7 +283,7 @@ fn prepared_sound_waits_for_the_key_and_then_starts_at_once() {
 #[test]
 fn a_new_speed_carries_on_from_the_same_word() {
     let b = bench(0);
-    b.reader.read(LINE).unwrap();
+    b.reader.say(LINE).unwrap();
     b.wait("the fifth word", |s| s.word == Some(19..23));
     b.reader.set(Settings { speed: 2.0, ..Default::default() });
     std::thread::sleep(Duration::from_millis(40));
@@ -244,9 +295,9 @@ fn a_new_speed_carries_on_from_the_same_word() {
 #[test]
 fn settings_that_do_not_change_the_sound_leave_the_reading_and_the_memory_alone() {
     let b = bench(0);
-    b.reader.read("one two").unwrap();
+    b.reader.say("one two").unwrap();
     b.wait("the voice to rest", |s| s.status == Status::Idle && !s.awake);
-    b.reader.set(Settings { carry_on: true, speed: 1.5, ..Default::default() });
+    b.reader.set(Settings { speed: 1.5, ..Default::default() });
     std::thread::sleep(Duration::from_millis(50));
     assert!(!b.reader.snapshot().awake, "a changed setting must not load the voice");
 }
@@ -254,7 +305,7 @@ fn settings_that_do_not_change_the_sound_leave_the_reading_and_the_memory_alone(
 #[test]
 fn paragraphs_are_separated_by_real_silence() {
     let b = bench(0);
-    b.reader.read("one two.\n\nthree four.").unwrap();
+    b.reader.say("one two.\n\nthree four.").unwrap();
     b.wait_for(Status::Reading);
     b.wait_for(Status::Idle);
     let heard = lock(&b.heard);
@@ -267,14 +318,14 @@ fn paragraphs_are_separated_by_real_silence() {
 #[test]
 fn text_the_voice_cannot_say_is_explained() {
     let b = bench(0);
-    b.reader.read("日本語").unwrap();
+    b.reader.say("日本語").unwrap();
     b.wait("a notice", |s| s.notice.as_deref().is_some_and(|n| n.contains("English")) && s.status == Status::Idle);
 }
 
 #[test]
 fn a_long_text_flows_without_filling_memory() {
     let b = bench(0);
-    b.reader.read(&format!("{LINE}. ").repeat(60)).unwrap();
+    b.reader.say(&format!("{LINE}. ").repeat(60)).unwrap();
     b.wait("the second paragraph's words", |s| s.word.as_ref().is_some_and(|w| w.start > 300));
     let waiting = b.reader.queue.written() - b.reader.queue.taken();
     assert!(waiting <= crate::player::ROOM as u64);

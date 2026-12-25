@@ -3,6 +3,7 @@ pub mod ffi;
 pub mod line;
 pub mod math;
 pub mod numbers;
+pub mod page;
 pub mod player;
 pub mod reader;
 pub mod settings;
