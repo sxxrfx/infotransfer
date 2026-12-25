@@ -72,6 +72,8 @@ class Press: Flipped {
     required init?(coder: NSCoder) { nil }
 
     func press() {
+        // What was being typed is finished first.
+        if window?.firstResponder is NSText { window?.makeFirstResponder(nil) }
         act()
         NSAccessibility.post(element: self, notification: .valueChanged)
     }
@@ -396,7 +398,7 @@ final class Field: NSTextField, NSTextFieldDelegate {
 /// A card with rows, a thin line between each two.
 final class Panel: Flipped {
     private(set) var height: CGFloat = 0
-    private var lines: [CGFloat] = []
+    private var lines: [CGFloat] = [], fields: [CGRect] = []
 
     init(width: CGFloat) { super.init(frame: CGRect(x: 0, y: 0, width: width, height: 0)) }
     required init?(coder: NSCoder) { nil }
@@ -423,14 +425,17 @@ final class Panel: Flipped {
 
     func word(_ written: Field, _ said: Field, _ remove: Button) {
         let y = begin(48)
-        put(written, 14, y + 14, 140, 20)
-        put(said, 170, y + 14, frame.width - 274, 20)
+        for (field, x, wide) in [(written, 14, 146), (said, 168, frame.width - 276)] as [(Field, CGFloat, CGFloat)] {
+            fields.append(CGRect(x: x, y: y + 8, width: wide, height: 32))
+            put(field, x + 8, y + 14, wide - 16, 20)
+        }
         put(remove, frame.width - 100, y + 8, 90, 32)
     }
 
     override func draw(_ dirty: NSRect) {
         bounds.fill(Sakura.card, round: 12)
         bounds.outline(Sakura.line, round: 12)
+        fields.forEach { $0.fill(Sakura.control, round: 7) }
         lines.forEach { CGRect(x: 1, y: $0, width: bounds.width - 2, height: 1).fill(Sakura.line) }
     }
 }

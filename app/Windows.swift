@@ -83,7 +83,9 @@ final class Windows: NSObject, NSWindowDelegate {
 
     /// Says which controls the window has now.
     private var shape: String {
-        "\(name ?? "") \(step) \(part) \(Eyes.allowed) \(Core.state.busy) \(settings.ownWords) \(String(describing: teaching)) \(gone?.word ?? "")" + (name == "welcome" ? settings.key : "")
+        // Only the sample button changes while reading; the practice sentence must keep its selection.
+        let busy = Core.state.busy && (name == "settings" || step == 1)
+        return "\(name ?? "") \(step) \(part) \(Eyes.allowed) \(busy) \(settings.ownWords) \(String(describing: teaching)) \(gone?.word ?? "")" + (name == "welcome" ? settings.key : "")
     }
 
     private func build() {
@@ -206,12 +208,12 @@ final class Windows: NSObject, NSWindowDelegate {
         }
         panel.word(Field("Written", word.word, of: word.word) { now.word = $0; save() }, Field("Said as", word.say, of: word.word) { now.say = $0; save() },
                    Button("Remove", .plain) { [self] in
-                       if word == teaching {
-                           teaching = nil
-                           build()
+                       teaching = nil
+                       if settings.ownWords.contains(now) {
+                           gone = now
+                           Core.run("forget", ["word": now.word])
                        } else {
-                           gone = word
-                           Core.run("forget", ["word": word.word])
+                           build()
                        }
                    })
     }

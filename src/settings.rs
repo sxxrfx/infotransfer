@@ -16,14 +16,21 @@ pub enum Key {
     Fn,
 }
 
+/// Writes 1.3 as 1.3; a direct conversion would make it 1.2999999523162842.
+fn plain<S: serde::Serializer>(value: &f32, out: S) -> Result<S::Ok, S::Error> {
+    out.serialize_f64((f64::from(*value) * 100.0).round() / 100.0)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub key: Key,
     /// How much a tap reads when nothing is selected.
     pub begin: Size,
+    #[serde(serialize_with = "plain")]
     pub speed: f32,
     /// Seconds of silence added between paragraphs.
+    #[serde(serialize_with = "plain")]
     pub silence: f32,
     pub softer: bool,
     pub own_words: Vec<Entry>,
