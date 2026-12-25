@@ -86,7 +86,7 @@ impl Speaker for Heart {
             }
             let Some((first, last)) = audible(&speech.samples) else { continue };
             // A short natural breath stays at the end; longer quiet is ours to decide.
-            let from = first.saturating_sub(RATE / 200);
+            let from = first.saturating_sub(RATE / 1000);
             let to = (last + (RATE as f32 * 0.28 / settings.speed) as usize).min(speech.samples.len());
             let mut samples = speech.samples[from..to].to_vec();
             fade_edges(&mut samples);

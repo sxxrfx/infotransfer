@@ -87,19 +87,20 @@ impl Tone {
 pub fn audible(samples: &[f32]) -> Option<(usize, usize)> {
     const WINDOW: usize = RATE / 200;
     let loud = |w: &[f32]| w.iter().map(|v| v * v).sum::<f32>() / w.len() as f32 > 0.004 * 0.004;
-    let first = samples.chunks(WINDOW).position(loud)?;
+    let first = samples.chunks(WINDOW).position(loud)? * WINDOW;
     let last = samples.chunks(WINDOW).rposition(loud)?;
-    Some((first * WINDOW, ((last + 1) * WINDOW).min(samples.len())))
+    // Every moment counts at the start, so the quiet part of that window goes too.
+    let quiet = samples[first..].iter().position(|v| v.abs() > 0.004).unwrap_or(0);
+    Some((first + quiet, ((last + 1) * WINDOW).min(samples.len())))
 }
 
+/// Without this a piece of speech would begin and end with a click.
 pub fn fade_edges(samples: &mut [f32]) {
-    let count = (RATE / 200).min(samples.len() / 2);
-    let end = samples.len() - 1;
-    for i in 0..count {
-        let gain = i as f32 / count as f32;
-        samples[i] *= gain;
-        samples[end - i] *= gain;
-    }
+    let half = samples.len() / 2;
+    let (start, end) = ((RATE / 1000).min(half), (RATE / 200).min(half));
+    let fade = |i: usize, count: usize| i as f32 / count as f32;
+    samples[..start].iter_mut().enumerate().for_each(|(i, v)| *v *= fade(i, start));
+    samples.iter_mut().rev().take(end).enumerate().for_each(|(i, v)| *v *= fade(i, end));
 }
 
 /// Quiet random breath, the same every time for the same reading.

@@ -138,7 +138,7 @@ impl App {
         });
         if let (Value::Object(state), Value::Object(more)) = (&mut state, more) {
             state.extend(more);
-            state.retain(|name, _| !matches!(name.as_str(), "word" | "first_sound_ms" | "text" | "ok"));
+            state.retain(|name, _| !matches!(name.as_str(), "word" | "first_sound_ms" | "first_sound_own_ms" | "text" | "ok"));
         }
         if state != self.stage.told {
             self.face.say(&json!({ "state": state }));

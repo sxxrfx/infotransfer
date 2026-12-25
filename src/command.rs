@@ -288,7 +288,8 @@ impl Core {
             "sizes": sizes.into_iter().map(size_name).collect::<Vec<_>>(),
             "reading": scope.as_ref().map(|s| s.id),
             "notice": now.notice,
-            "first_sound_ms": now.first_sound.map(|d| (d.as_secs_f64() * 1e4).round() / 10.0),
+            "first_sound_ms": now.first_sound.map(|first| milliseconds(first.heard)),
+            "first_sound_own_ms": now.first_sound.map(|first| milliseconds(first.ours)),
             "voice_in_memory": now.awake,
             "settings": *self.settings(),
         })
@@ -463,6 +464,11 @@ pub fn first_version() -> Option<PathBuf> {
     }
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
     Some(home.join("Library/Application Support/InfoTransfer/settings.json")).filter(|p: &PathBuf| Path::exists(p))
+}
+
+/// With one digit after the point.
+fn milliseconds(time: std::time::Duration) -> f64 {
+    (time.as_secs_f64() * 1e4).round() / 10.0
 }
 
 #[cfg(test)]

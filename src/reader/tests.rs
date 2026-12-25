@@ -46,7 +46,7 @@ impl Output for Pretend {
             let mut out = vec![0.0; RATE / 100];
             while flag.load(SeqCst) {
                 if !dead.load(SeqCst) {
-                    queue.fill(&mut out);
+                    queue.fill(&mut out, crate::player::Wish::default());
                     lock(&heard).extend(&out);
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -275,7 +275,7 @@ fn prepared_sound_waits_for_the_key_and_then_starts_at_once() {
     assert!(lock(&b.heard).iter().all(|v| *v == 0.0));
     b.reader.say(LINE).unwrap();
     b.wait("a first sound", |s| s.first_sound.is_some());
-    let first = b.reader.snapshot().first_sound.unwrap();
+    let first = b.reader.snapshot().first_sound.unwrap().heard;
     assert!(first < Duration::from_millis(30), "{first:?}");
     b.wait("the second word", |s| s.word == Some(4..7));
 }

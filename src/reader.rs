@@ -2,7 +2,7 @@
 //! output; everyone else sends it orders and looks at a small shared picture.
 
 use crate::page::{Passage, byte_at};
-use crate::player::{Output, Queue};
+use crate::player::{First, Output, Queue};
 use crate::settings::Settings;
 use crate::speaker::Speaker;
 use crate::text::{Gap, Part, length16};
@@ -56,7 +56,7 @@ struct Picture {
     request: u64,
     /// Counts reads and stops; an order from an earlier turn is out of date.
     turn: u64,
-    first_sound: Option<Duration>,
+    first_sound: Option<FirstSound>,
     asked: Option<Instant>,
     awake: bool,
 }
@@ -69,6 +69,15 @@ impl Picture {
     }
 }
 
+/// The time from the wish to read until the first sound.
+#[derive(Clone, Copy, Debug)]
+pub struct FirstSound {
+    /// Until it left the speakers.
+    pub heard: Duration,
+    /// Until this app had handed it to the Mac.
+    pub ours: Duration,
+}
+
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub status: Status,
@@ -79,7 +88,7 @@ pub struct Snapshot {
     pub at: usize,
     pub level: f32,
     pub notice: Option<String>,
-    pub first_sound: Option<Duration>,
+    pub first_sound: Option<FirstSound>,
     pub awake: bool,
 }
 
@@ -514,7 +523,7 @@ impl Worker {
         // After an error `watch` tries once more before giving up.
         if started.is_ok() {
             self.running = true;
-            lock(&self.picture).delay = (output.delay() * RATE as f32) as u64;
+            lock(&self.picture).delay = (output.delay().as_secs_f64() * RATE as f64) as u64;
         }
         self.output = Some(output);
     }
@@ -610,11 +619,14 @@ impl Worker {
             }
             return;
         }
-        if let Some(at) = self.queue.heard_at() {
+        if let Some(First { at, ahead }) = self.queue.first() {
             let mut picture = lock(&self.picture);
             if let Some(asked) = picture.asked.take() {
-                let delay = Duration::from_secs_f64(picture.delay as f64 / RATE as f64);
-                picture.first_sound = Some(at.saturating_duration_since(asked) + delay);
+                let ours = at.saturating_duration_since(asked);
+                // The words light up when they are heard, not when they are taken.
+                let later = ahead + self.output.as_ref().map_or(Duration::ZERO, |output| output.delay());
+                picture.delay = (later.as_secs_f64() * RATE as f64) as u64;
+                picture.first_sound = Some(FirstSound { heard: ours + later, ours });
                 drop(picture);
                 (self.changed)();
             }
