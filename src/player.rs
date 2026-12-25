@@ -3,17 +3,54 @@
 
 use crate::voice::RATE;
 use std::ffi::c_void;
-use std::ptr::{null, null_mut};
+use std::ptr::null;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::time::{Duration, Instant};
 
 /// Ten seconds of speech.
 pub const ROOM: usize = RATE * 10;
 
-/// How many samples on each side make up the one between two others.
+/// How many samples on each side count for one that the output wants.
 const REACH: usize = 16;
+const PHASES: usize = 64;
 const RING: usize = ROOM + 4 * REACH;
+
+/// Turns our samples into those of an output with another rate. macOS can do
+/// this too, but only hands over sound that is 0.7 ms older.
+pub struct Stretch {
+    rate: usize,
+    /// How much each neighbour counts, for places between two samples.
+    weights: Vec<[f32; 2 * REACH]>,
+}
+
+impl Stretch {
+    pub fn new(rate: usize) -> Self {
+        // An output slower than the voice cannot carry its highest sounds.
+        let cut = (rate as f64 / RATE as f64).min(1.0);
+        let row = |phase: usize| {
+            let row: [f64; 2 * REACH] = std::array::from_fn(|k| {
+                let away = (k as f64 + 1.0 - REACH as f64) - phase as f64 / PHASES as f64;
+                let turn = std::f64::consts::PI * away;
+                // Blackman's window, so that what is left over stays below hearing.
+                let part = turn / REACH as f64;
+                let window = if away.abs() < REACH as f64 { 0.42 + 0.5 * part.cos() + 0.08 * (2.0 * part).cos() } else { 0.0 };
+                window * if away == 0.0 { 1.0 } else { (cut * turn).sin() / (cut * turn) }
+            });
+            let sum: f64 = row.iter().sum();
+            row.map(|weight| (weight / sum) as f32)
+        };
+        Stretch { rate, weights: (0..=PHASES).map(row).collect() }
+    }
+
+    /// The sound `past` steps of the output after a sample of ours.
+    fn at(&self, past: usize, sample: impl Fn(usize) -> f32) -> f32 {
+        let place = past as f32 / self.rate as f32 * PHASES as f32;
+        let (row, rest) = (place as usize, place.fract());
+        let near = self.weights[row].iter().zip(&self.weights[row + 1]);
+        near.enumerate().map(|(k, (a, b))| (a + (b - a) * rest) * sample(k)).sum()
+    }
+}
 
 pub struct Queue {
     ring: Box<[AtomicU32]>,
@@ -22,9 +59,8 @@ pub struct Queue {
     taken: AtomicU64,
     /// Samples before this one are to be dropped.
     skip: AtomicU64,
-    /// With twice the samples: the next one lies between two of ours.
-    between: AtomicBool,
-    weights: [f32; REACH],
+    /// How far the output is past the last sample taken, in parts of its rate.
+    past: AtomicUsize,
     hold: AtomicBool,
     /// How often the output has asked for sound: proof that it is alive.
     asked: AtomicU64,
@@ -36,14 +72,6 @@ pub struct Queue {
     /// many microseconds later it reaches the output.
     first: AtomicU64,
     ahead: AtomicU64,
-}
-
-/// What the output asks for: one of our samples for each of its own, or for
-/// every second one, and how long from now it plays the first of them.
-#[derive(Clone, Copy, Default)]
-pub struct Wish {
-    pub twice: bool,
-    pub ahead: Duration,
 }
 
 /// The first sound of a reading.
@@ -65,8 +93,7 @@ impl Queue {
             written: AtomicU64::new(0),
             taken: AtomicU64::new(0),
             skip: AtomicU64::new(0),
-            between: AtomicBool::new(false),
-            weights: weights(),
+            past: AtomicUsize::new(0),
             hold: AtomicBool::new(true),
             asked: AtomicU64::new(0),
             level: AtomicU32::new(0),
@@ -92,7 +119,7 @@ impl Queue {
         self.taken.store(self.taken(), Release);
         self.gain.store(0, Release);
         self.level.store(0, Release);
-        self.between.store(false, Release);
+        self.past.store(0, Release);
     }
     pub fn written(&self) -> u64 {
         self.written.load(Acquire)
@@ -127,19 +154,19 @@ impl Queue {
         self.skip.store(self.written(), Release);
     }
 
-    /// Fills `out` with the next samples. Runs on the system's sound thread:
-    /// no locks, no memory, no waiting.
-    pub fn fill(&self, out: &mut [f32], wish: Wish) {
-        const RAMP: f32 = 1.0 / (RATE as f32 * 0.008);
+    /// Fills `out` with the next samples, the first of which will be played
+    /// `ahead` from now. Runs on the system's sound thread: no locks, no
+    /// memory, no waiting.
+    pub fn fill(&self, out: &mut [f32], stretch: &Stretch, ahead: Duration) {
         // 50 dB below the loudest sound there can be.
         const AUDIBLE: f32 = 0.003_162;
+        let ramp = 1.0 / (stretch.rate as f32 * 0.008);
         self.asked.fetch_add(1, Relaxed);
         let written = self.written.load(Acquire);
         let skip = self.skip.load(Acquire);
         let mut taken = self.taken.load(Relaxed);
+        let mut past = self.past.load(Relaxed);
         let mut gain = f32::from_bits(self.gain.load(Relaxed));
-        let mut between = wish.twice && self.between.load(Relaxed);
-        let ramp = if wish.twice { RAMP / 2.0 } else { RAMP };
         // New sound begins softly by itself; only going on after a pause needs the ramp.
         if taken == skip && !self.hold.load(Relaxed) {
             gain = 1.0;
@@ -152,21 +179,19 @@ impl Queue {
             let target = if dropped || self.hold.load(Relaxed) { 0.0 } else { 1.0 };
             gain = if gain < target { (gain + ramp).min(target) } else { (gain - ramp).max(target) };
             if dropped && gain == 0.0 {
-                (taken, between) = (skip, false);
+                (taken, past) = (skip, 0);
             }
             *v = 0.0;
             if taken < written && (gain > 0.0 || target > 0.0) {
                 let known = if taken < skip { 0 } else { skip }..written;
-                let sample = |at: u64| if known.contains(&at) { f32::from_bits(self.ring[at as usize % RING].load(Relaxed)) } else { 0.0 };
                 *v = gain
-                    * if between {
-                        let sides = |k: usize| taken.checked_sub(k as u64).map_or(0.0, sample) + sample(taken + 1 + k as u64);
-                        self.weights.iter().enumerate().map(|(k, weight)| weight * sides(k)).sum::<f32>()
-                    } else {
-                        sample(taken)
-                    };
-                taken += u64::from(between || !wish.twice);
-                between = wish.twice && !between;
+                    * stretch.at(past, |k| {
+                        let at = (taken + k as u64 + 1).wrapping_sub(REACH as u64);
+                        if known.contains(&at) { f32::from_bits(self.ring[at as usize % RING].load(Relaxed)) } else { 0.0 }
+                    });
+                past += RATE;
+                taken += (past / stretch.rate) as u64;
+                past %= stretch.rate;
             }
             sum += *v * *v;
             if loud.is_none() && v.abs() > AUDIBLE {
@@ -176,12 +201,11 @@ impl Queue {
         if let Some(i) = loud
             && self.first.load(Relaxed) == 0
         {
-            let rate = if wish.twice { RATE * 2 } else { RATE };
-            self.ahead.store(wish.ahead.as_micros() as u64 + (i * 1_000_000 / rate) as u64, Relaxed);
+            self.ahead.store(ahead.as_micros() as u64 + (i * 1_000_000 / stretch.rate) as u64, Relaxed);
             self.first.store(self.born.elapsed().as_micros() as u64 + 1, Release);
         }
         self.taken.store(taken, Release);
-        self.between.store(between, Relaxed);
+        self.past.store(past, Relaxed);
         self.gain.store(gain.to_bits(), Relaxed);
         self.level.store((sum / out.len().max(1) as f32).sqrt().to_bits(), Relaxed);
         if self.silent {
@@ -190,52 +214,22 @@ impl Queue {
     }
 }
 
-/// How much each pair of neighbours counts for the sample in their middle.
-/// macOS can do this too, but only hands over sound that is 0.7 ms older.
-fn weights() -> [f32; REACH] {
-    let raw: [f32; REACH] = std::array::from_fn(|k| {
-        let (at, edge) = (k as f32 + 0.5, REACH as f32);
-        let turn = std::f32::consts::PI * at;
-        // Blackman's window, so that what is left over stays below hearing.
-        let window = 0.42 + 0.5 * (turn / edge).cos() + 0.08 * (2.0 * turn / edge).cos();
-        turn.sin() / turn * window
-    });
-    let sum: f32 = raw.iter().sum();
-    raw.map(|v| v / sum / 2.0)
-}
-
 /// Something that empties a queue at the pace of real sound.
 pub trait Output: Send {
     /// Done once beforehand: what takes long only the first time.
     fn warm(&mut self) {}
     fn start(&mut self, queue: &Arc<Queue>) -> Result<(), String>;
     fn stop(&mut self);
+    /// The user picked another output, which has to be started anew.
+    fn has_moved(&self) -> bool {
+        false
+    }
     /// How long after a sample has reached the output it is heard.
     fn delay(&self) -> Duration {
         Duration::ZERO
     }
 }
 
-#[repr(C)]
-struct Description {
-    kind: u32,
-    subkind: u32,
-    maker: u32,
-    flags: u32,
-    mask: u32,
-}
-#[repr(C)]
-struct Format {
-    rate: f64,
-    id: u32,
-    flags: u32,
-    bytes_per_packet: u32,
-    frames_per_packet: u32,
-    bytes_per_frame: u32,
-    channels: u32,
-    bits: u32,
-    reserved: u32,
-}
 #[repr(C)]
 struct Buffer {
     channels: u32,
@@ -247,37 +241,24 @@ struct Buffers {
     count: u32,
     first: Buffer,
 }
-type Render = extern "C" fn(*mut c_void, *mut u32, *const Moment, u32, u32, *mut Buffers) -> i32;
-#[repr(C)]
-struct Callback {
-    render: Render,
-    context: *const c_void,
-}
 /// The start of an `AudioTimeStamp`.
 #[repr(C)]
 struct Moment {
     sample: f64,
     host: u64,
 }
-
-#[link(name = "AudioToolbox", kind = "framework")]
-unsafe extern "C" {
-    fn AudioComponentFindNext(after: *mut c_void, description: *const Description) -> *mut c_void;
-    fn AudioComponentInstanceNew(component: *mut c_void, unit: *mut *mut c_void) -> i32;
-    fn AudioComponentInstanceDispose(unit: *mut c_void) -> i32;
-    fn AudioUnitInitialize(unit: *mut c_void) -> i32;
-    fn AudioUnitUninitialize(unit: *mut c_void) -> i32;
-    fn AudioUnitSetProperty(unit: *mut c_void, id: u32, scope: u32, element: u32, data: *const c_void, size: u32) -> i32;
-    fn AudioUnitGetProperty(unit: *mut c_void, id: u32, scope: u32, element: u32, data: *mut c_void, size: *mut u32) -> i32;
-    fn AudioOutputUnitStart(unit: *mut c_void) -> i32;
-    fn AudioOutputUnitStop(unit: *mut c_void) -> i32;
-}
+type Raw = *const c_void;
+type Play = extern "C" fn(u32, *const Moment, Raw, Raw, *mut Buffers, *const Moment, Raw) -> i32;
 
 #[link(name = "CoreAudio", kind = "framework")]
 unsafe extern "C" {
-    fn AudioObjectGetPropertyData(object: u32, address: *const [u32; 3], more: u32, extra: *const c_void, size: *mut u32, data: *mut c_void) -> i32;
+    fn AudioObjectGetPropertyData(object: u32, address: *const [u32; 3], more: u32, extra: Raw, size: *mut u32, data: *mut c_void) -> i32;
+    fn AudioObjectSetPropertyData(object: u32, address: *const [u32; 3], more: u32, extra: Raw, size: u32, data: Raw) -> i32;
+    fn AudioDeviceCreateIOProcID(device: u32, play: Play, feed: Raw, id: *mut Raw) -> i32;
+    fn AudioDeviceDestroyIOProcID(device: u32, id: Raw) -> i32;
+    fn AudioDeviceStart(device: u32, id: Raw) -> i32;
+    fn AudioDeviceStop(device: u32, id: Raw) -> i32;
 }
-
 unsafe extern "C" {
     fn mach_absolute_time() -> u64;
     fn mach_timebase_info(info: *mut [u32; 2]) -> i32;
@@ -287,145 +268,140 @@ const fn code(text: &[u8; 4]) -> u32 {
     u32::from_be_bytes(*text)
 }
 
-/// What the sound thread needs to know.
-struct Feed {
-    queue: Arc<Queue>,
-    twice: bool,
-    /// Nanoseconds in a tick of the Mac's clock.
-    tick: f64,
-}
-
-extern "C" fn render(context: *mut c_void, _: *mut u32, moment: *const Moment, _: u32, frames: u32, buffers: *mut Buffers) -> i32 {
-    // SAFETY: `context` is the feed that `Speakers` keeps alive until the unit
-    // is disposed, and macOS passes one mono buffer of `frames` samples.
-    unsafe {
-        let (feed, buffer) = (&*(context as *const Feed), &(*buffers).first);
-        if !buffer.data.is_null() {
-            let count = (frames as usize).min(buffer.size as usize / 4);
-            let ahead = (*moment).host.saturating_sub(mach_absolute_time()) as f64 * feed.tick;
-            let wish = Wish { twice: feed.twice, ahead: Duration::from_nanos(ahead as u64) };
-            feed.queue.fill(std::slice::from_raw_parts_mut(buffer.data, count), wish);
-        }
-    }
-    0
-}
-
+/// Up to `N` values of a property, and how many there are.
 /// SAFETY: `T` must be the type of this property.
-unsafe fn property<T: Default>(unit: *mut c_void, id: u32, scope: u32) -> T {
-    let (mut value, mut size) = (T::default(), size_of::<T>() as u32);
-    // SAFETY: the call writes at most `size` bytes.
-    unsafe { AudioUnitGetProperty(unit, id, scope, 0, (&raw mut value).cast(), &mut size) };
-    value
-}
-
-/// SAFETY: `T` must be the type of this property.
-unsafe fn about<T: Copy + Default, const N: usize>(object: u32, id: &[u8; 4], scope: &[u8; 4]) -> ([T; N], usize) {
+unsafe fn values<T: Copy + Default, const N: usize>(object: u32, id: &[u8; 4], scope: &[u8; 4]) -> ([T; N], usize) {
     let (mut values, mut size) = ([T::default(); N], (N * size_of::<T>()) as u32);
     // SAFETY: the call writes at most `size` bytes.
     let problem = unsafe { AudioObjectGetPropertyData(object, &[code(id), code(scope), 0], 0, null(), &mut size, (&raw mut values).cast()) };
     (values, if problem == 0 { size as usize / size_of::<T>() } else { 0 })
 }
-
-/// The Mac's own speakers, whatever output is chosen. Only for measuring.
-fn own_speakers() -> Option<u32> {
-    std::env::var_os("INFOTRANSFER_OWN_SPEAKERS")?;
-    // SAFETY: all of these are lists of 32-bit numbers.
-    unsafe {
-        let (all, count) = about::<u32, 32>(1, b"dev#", b"glob");
-        all[..count].iter().copied().find(|device| {
-            let built_in = about::<u32, 1>(*device, b"tran", b"glob").0[0] == code(b"bltn");
-            built_in && about::<u32, 8>(*device, b"stm#", b"outp").1 > 0
-        })
-    }
+fn number(object: u32, id: &[u8; 4], scope: &[u8; 4]) -> u32 {
+    // SAFETY: only used for properties that are 32-bit numbers.
+    unsafe { values::<u32, 1>(object, id, scope).0[0] }
+}
+fn rate(device: u32) -> f64 {
+    // SAFETY: a rate is one `f64`.
+    unsafe { values::<f64, 1>(device, b"nsrt", b"glob").0[0] }
 }
 
-/// SAFETY: the unit must be disposed of.
-unsafe fn open_unit(kind: &[u8; 4]) -> Result<*mut c_void, i32> {
-    let description = Description { kind: code(b"auou"), subkind: code(kind), maker: code(b"appl"), flags: 0, mask: 0 };
-    let mut unit = null_mut();
-    // SAFETY: both calls get valid pointers, and a missing component is not opened.
-    unsafe {
-        let component = AudioComponentFindNext(null_mut(), &description);
-        let problem = if component.is_null() { -1 } else { AudioComponentInstanceNew(component, &mut unit) };
-        if problem == 0 { Ok(unit) } else { Err(problem) }
+/// The output that the user chose.
+fn chosen() -> u32 {
+    // For measuring: the Mac's own speakers, whatever is chosen.
+    if std::env::var_os("INFOTRANSFER_OWN_SPEAKERS").is_some() {
+        // SAFETY: a list of 32-bit numbers.
+        let (all, count) = unsafe { values::<u32, 32>(1, b"dev#", b"glob") };
+        let own = |device: &&u32| number(**device, b"tran", b"glob") == code(b"bltn") && number(**device, b"stm#", b"outp") != 0;
+        return all[..count].iter().find(own).copied().unwrap_or(0);
     }
+    number(1, b"dOut", b"glob")
 }
 
-/// The Mac's current sound output; macOS moves it when the user picks another.
+/// What the sound thread needs to know.
+struct Feed {
+    queue: Arc<Queue>,
+    stretch: Stretch,
+    /// The channels for left and right, counted from 0.
+    sides: [u32; 2],
+    /// Nanoseconds in a tick of the Mac's clock.
+    tick: f64,
+}
+
+/// Gives the output its next samples: the same on the left and the right.
+extern "C" fn play(_: u32, _: *const Moment, _: Raw, _: Raw, out: *mut Buffers, moment: *const Moment, feed: Raw) -> i32 {
+    // SAFETY: `Speakers` keeps the feed alive while the output runs, and macOS
+    // passes `count` buffers with 32-bit floating point samples.
+    unsafe {
+        let feed = &*(feed as *const Feed);
+        let all = std::slice::from_raw_parts_mut(&raw mut (*out).first, (*out).count as usize);
+        let frames = all.first().map_or(0, |b| b.size / 4 / b.channels.max(1)) as usize;
+        let ahead = Duration::from_nanos(((*moment).host.saturating_sub(mach_absolute_time()) as f64 * feed.tick) as u64);
+        let mut mono = [0.0; 512];
+        for start in (0..frames).step_by(mono.len()) {
+            let mono = &mut mono[..(frames - start).min(512)];
+            feed.queue.fill(mono, &feed.stretch, ahead + Duration::from_secs_f64(start as f64 / feed.stretch.rate as f64));
+            let mut channel = 0;
+            for buffer in all.iter().filter(|b| !b.data.is_null()) {
+                let width = buffer.channels as usize;
+                let samples = std::slice::from_raw_parts_mut(buffer.data, buffer.size as usize / 4);
+                for side in 0..buffer.channels {
+                    let on = feed.sides.contains(&(channel + side));
+                    let places = samples.iter_mut().skip(start * width + side as usize).step_by(width);
+                    places.zip(&*mono).for_each(|(place, v)| *place = if on { *v } else { 0.0 });
+                }
+                channel += buffer.channels;
+            }
+        }
+    }
+    0
+}
+
+struct Open {
+    device: u32,
+    rate: f64,
+    id: Raw,
+    /// The sound thread reads this through a pointer.
+    _feed: Box<Feed>,
+}
+
+/// The Mac's current sound output.
 #[derive(Default)]
 pub struct Speakers {
-    open: Option<(*mut c_void, Box<Feed>)>,
+    open: Option<Open>,
     delay: Duration,
 }
 
-// SAFETY: the unit is only touched through `&mut self`, by one thread at a time.
+// SAFETY: the device is only touched through `&mut self`, by one thread at a time.
 unsafe impl Send for Speakers {}
 
 impl Output for Speakers {
-    /// The first unit takes 140 ms, the next ones 6.
+    /// The first question to the sound system takes 60 ms, the next ones nothing.
     fn warm(&mut self) {
-        // SAFETY: the unit is disposed of at once.
-        unsafe {
-            if let Ok(unit) = open_unit(b"def ") {
-                AudioComponentInstanceDispose(unit);
-            }
-        }
+        chosen();
     }
 
     fn start(&mut self, queue: &Arc<Queue>) -> Result<(), String> {
         self.stop();
         let fail = |what: &str, code: i32| if code == 0 { Ok(()) } else { Err(format!("{what} ({code})")) };
-        let own = own_speakers();
-        // SAFETY: plain calls into AudioToolbox with structures it copies. The
-        // feed outlives the unit: `open` holds both and drops the unit first.
+        let device = chosen();
+        let rate = rate(device);
+        if device == 0 || rate < 8000.0 {
+            return Err("no sound output".into());
+        }
+        // SAFETY: the types are those of the properties. The feed outlives the
+        // output, which `stop` ends before it drops the feed.
         unsafe {
-            let unit = open_unit(if own.is_some() { b"ahal" } else { b"def " }).map_err(|problem| format!("open ({problem})"))?;
+            let (sides, known) = values::<u32, 2>(device, b"dch2", b"outp");
+            let sides = if known == 2 { sides.map(|side| side.saturating_sub(1)) } else { [0, 1] };
             let mut tick = [1; 2];
             mach_timebase_info(&mut tick);
-            let feed = self.open.insert((unit, Box::new(Feed { queue: queue.clone(), twice: false, tick: tick[0] as f64 / tick[1] as f64 })));
-            let set = |id, scope, data: *const c_void, size: usize| AudioUnitSetProperty(unit, id, scope, 0, data, size as u32);
-            if let Some(device) = own {
-                fail("speakers", set(2000, 0, (&raw const device).cast(), 4))?;
-            }
-            let rate = property::<f64>(unit, 2, 2);
-            feed.1.twice = rate == RATE as f64 * 2.0;
-            let format = Format {
-                rate: if feed.1.twice { rate } else { RATE as f64 },
-                id: code(b"lpcm"),
-                flags: 1 | 8, // floating point, packed
-                bytes_per_packet: 4,
-                frames_per_packet: 1,
-                bytes_per_frame: 4,
-                channels: 1,
-                bits: 32,
-                reserved: 0,
-            };
-            fail("format", set(8, 1, (&raw const format).cast(), size_of::<Format>()))?;
-            let callback = Callback { render, context: (&raw const *feed.1).cast() };
-            fail("callback", set(23, 1, (&raw const callback).cast(), size_of::<Callback>()))?;
+            let feed = Box::new(Feed { queue: queue.clone(), stretch: Stretch::new(rate as usize), sides, tick: tick[0] as f64 / tick[1] as f64 });
             // With the usual 512 samples at a time every reading starts 21 ms
-            // later. An output that cannot do this keeps its own step.
+            // later. An output that cannot do 16 keeps its own number.
             let step = 16u32;
-            set(code(b"fsiz"), 0, (&raw const step).cast(), 4);
-            fail("prepare", AudioUnitInitialize(unit))?;
-            fail("start", AudioOutputUnitStart(unit))?;
-            let stream = about::<u32, 1>(property(unit, code(b"stm#"), 2), b"ltnc", b"glob").0[0];
-            let frames = stream + property::<u32>(unit, code(b"ltnc"), 2);
-            self.delay = Duration::from_secs_f64((frames as f64 / rate.max(8000.0)).min(0.5));
+            AudioObjectSetPropertyData(device, &[code(b"fsiz"), code(b"glob"), 0], 0, null(), 4, (&raw const step).cast());
+            let mut id = null();
+            fail("open", AudioDeviceCreateIOProcID(device, play, (&raw const *feed).cast(), &mut id))?;
+            self.open = Some(Open { device, rate, id, _feed: feed });
+            fail("start", AudioDeviceStart(device, id))?;
         }
+        let late = number(device, b"ltnc", b"outp") + number(number(device, b"stm#", b"outp"), b"ltnc", b"glob");
+        self.delay = Duration::from_secs_f64((f64::from(late) / rate).min(0.5));
         Ok(())
     }
 
     fn stop(&mut self) {
-        if let Some((unit, feed)) = self.open.take() {
-            // SAFETY: the unit was opened by `start` and is not used afterwards.
+        if let Some(open) = self.open.take() {
+            // SAFETY: `start` made this id for this device.
             unsafe {
-                AudioOutputUnitStop(unit);
-                AudioUnitUninitialize(unit);
-                AudioComponentInstanceDispose(unit);
+                AudioDeviceStop(open.device, open.id);
+                AudioDeviceDestroyIOProcID(open.device, open.id);
             }
-            drop(feed);
         }
+    }
+
+    fn has_moved(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.device != chosen() || open.rate != rate(open.device))
     }
 
     fn delay(&self) -> Duration {
@@ -443,24 +419,28 @@ impl Drop for Speakers {
 mod tests {
     use super::*;
 
+    fn plain() -> Stretch {
+        Stretch::new(RATE)
+    }
+
     #[test]
     fn sound_comes_out_in_order_and_holding_loses_nothing() {
         let queue = Queue::new(false);
         let wave: Vec<f32> = (0..5000).map(|i| 0.1 + i as f32 / 1e5).collect();
         assert_eq!(queue.write(&wave), 5000);
         let mut out = vec![0.0; 512];
-        queue.fill(&mut out, Wish::default());
+        queue.fill(&mut out, &plain(), Duration::ZERO);
         assert!(out.iter().all(|v| *v == 0.0) && queue.taken() == 0, "held sound must not move");
         queue.hold(false);
-        queue.fill(&mut out, Wish::default());
+        queue.fill(&mut out, &plain(), Duration::ZERO);
         assert_eq!(out[500], wave[500]);
         queue.hold(true);
-        queue.fill(&mut out, Wish::default());
+        queue.fill(&mut out, &plain(), Duration::ZERO);
         let paused = queue.taken();
-        queue.fill(&mut out, Wish::default());
+        queue.fill(&mut out, &plain(), Duration::ZERO);
         assert_eq!(queue.taken(), paused);
         queue.hold(false);
-        queue.fill(&mut out, Wish::default());
+        queue.fill(&mut out, &plain(), Duration::ZERO);
         assert_eq!(queue.taken(), paused + 512);
     }
 
@@ -470,11 +450,11 @@ mod tests {
         queue.write(&[0.5; 4000]);
         queue.hold(false);
         let mut out = vec![0.0; 400];
-        queue.fill(&mut out, Wish::default());
+        queue.fill(&mut out, &plain(), Duration::ZERO);
         queue.clear();
         queue.write(&[-0.25; 4000]);
         let mut next = vec![0.0; 1000];
-        queue.fill(&mut next, Wish::default());
+        queue.fill(&mut next, &plain(), Duration::ZERO);
         assert!(next[0] > 0.4, "no click");
         assert_eq!(next[999], -0.25);
         let jumps = next.windows(2).map(|w| (w[0] - w[1]).abs()).fold(0.0, f32::max);
@@ -490,20 +470,33 @@ mod tests {
     }
 
     #[test]
-    fn twice_the_samples_make_the_same_sound() {
+    fn every_output_gets_the_same_sound() {
         let wave = |hz: f64, at: f64| (0.25 * (std::f64::consts::TAU * hz * at).sin()) as f32;
-        for hz in [200.0, 3000.0, 9000.0] {
-            let queue = Queue::new(false);
+        for (rate, hz) in [(48_000, 200.0), (48_000, 3000.0), (48_000, 9000.0), (44_100, 5000.0), (96_000, 5000.0), (16_000, 1000.0)] {
+            let (queue, stretch) = (Queue::new(false), Stretch::new(rate));
             let sound: Vec<f32> = (0..4000).map(|i| wave(hz, i as f64 / RATE as f64)).collect();
             queue.write(&sound);
             queue.hold(false);
             // Outputs ask for any number at a time.
-            let mut out = vec![0.0; 6001];
+            let mut out = vec![0.0; rate / 8];
             for part in out.chunks_mut(37) {
-                queue.fill(part, Wish { twice: true, ..Default::default() });
+                queue.fill(part, &stretch, Duration::ZERO);
             }
-            let worst = (400..6000).map(|i| (out[i] - wave(hz, i as f64 / RATE as f64 / 2.0)).abs()).fold(0.0, f32::max);
-            assert!(worst < 0.001, "{hz} Hz is off by {worst}");
+            assert_eq!(queue.taken() as usize, out.len() * RATE / rate);
+            let worst = (rate / 100..rate / 8).map(|i| (out[i] - wave(hz, i as f64 / rate as f64)).abs()).fold(0.0, f32::max);
+            assert!(worst < 0.001, "{hz} Hz at {rate} is off by {worst}");
         }
+    }
+
+    #[test]
+    fn sound_too_high_for_a_slow_output_is_left_out() {
+        let (queue, stretch) = (Queue::new(false), Stretch::new(16_000));
+        let sound: Vec<f32> = (0..4000).map(|i| 0.25 * (std::f32::consts::TAU * 11_500.0 * i as f32 / RATE as f32).sin()).collect();
+        queue.write(&sound);
+        queue.hold(false);
+        let mut out = vec![0.0; 2000];
+        queue.fill(&mut out, &stretch, Duration::ZERO);
+        let loudest = out[200..].iter().fold(0.0f32, |most, v| most.max(v.abs()));
+        assert!(loudest < 0.01, "{loudest} would be heard as another sound");
     }
 }

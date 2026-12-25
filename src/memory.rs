@@ -8,7 +8,7 @@ use std::ffi::c_void;
 use std::ptr::null_mut;
 
 /// Smaller blocks are not worth a call to the kernel.
-const BIG: usize = 256 * 1024;
+const BIG: usize = 16 * 1024;
 
 unsafe extern "C" {
     fn mmap(at: *mut c_void, size: usize, access: i32, flags: i32, file: i32, offset: i64) -> *mut c_void;

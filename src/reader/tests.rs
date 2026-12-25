@@ -43,10 +43,10 @@ impl Output for Pretend {
         let (on, queue, dead, heard) = (Arc::new(AtomicBool::new(true)), queue.clone(), self.dead.clone(), self.heard.clone());
         let flag = on.clone();
         let thread = std::thread::spawn(move || {
-            let mut out = vec![0.0; RATE / 100];
+            let (mut out, plain) = (vec![0.0; RATE / 100], crate::player::Stretch::new(RATE));
             while flag.load(SeqCst) {
                 if !dead.load(SeqCst) {
-                    queue.fill(&mut out, crate::player::Wish::default());
+                    queue.fill(&mut out, &plain, Duration::ZERO);
                     lock(&heard).extend(&out);
                 }
                 std::thread::sleep(Duration::from_millis(5));

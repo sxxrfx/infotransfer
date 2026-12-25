@@ -25,6 +25,7 @@ pub enum Status {
 }
 
 enum Order {
+    Warm,
     Wake,
     Prepare(Passage, usize),
     /// What to read, from which UTF-16 unit on, when it was asked for, and its turn.
@@ -169,6 +170,11 @@ impl Reader {
 
     pub fn is_current(&self, request: u64) -> bool {
         lock(&self.picture).request == request
+    }
+
+    /// Does what would make the first reading late, once the app has started.
+    pub fn warm(&self) {
+        self.order(Order::Warm);
     }
 
     /// Loads the voice because a reading is likely.
@@ -344,7 +350,6 @@ struct Worker {
 
 impl Worker {
     fn run(&mut self, inbox: &Receiver<Order>) {
-        self.output.iter_mut().for_each(|output| output.warm());
         hurry();
         loop {
             let busy = self.session.is_some() || self.running;
@@ -371,6 +376,7 @@ impl Worker {
 
     fn obey(&mut self, order: Order) {
         match order {
+            Order::Warm => self.output.iter_mut().for_each(|output| output.warm()),
             Order::Wake => self.wake(),
             Order::Prepare(passage, from) => {
                 if self.session.is_none() {
@@ -633,6 +639,10 @@ impl Worker {
                 drop(picture);
                 (self.changed)();
             }
+        }
+        if self.running && self.output.as_ref().is_some_and(|output| output.has_moved()) {
+            self.stop_output();
+            self.start_output(|_| {});
         }
         let taken = self.queue.taken();
         let finished = {

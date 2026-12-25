@@ -109,6 +109,7 @@ pub fn run() -> i32 {
             app.tell(eyes::NO_TEXT_PERMISSION);
         }
         app.refresh();
+        app.core.reader.warm();
     });
     mac::run();
     0
