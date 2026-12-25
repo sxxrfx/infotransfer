@@ -120,23 +120,20 @@ impl Store {
         }
     }
 
-    /// Writes the new file beside the old one, makes sure the old one has a
-    /// backup, and only then swaps them.
+    /// Writes the copy first and then the file itself, each beside the old one
+    /// and then swapped, so that one of the two is good at any moment.
     pub fn save(&self, settings: &Settings) -> io::Result<()> {
         fs::create_dir_all(&self.folder)?;
         let bytes = serde_json::to_vec_pretty(settings)?;
-        let (main, new) = (self.path("settings.json"), self.path("settings.new.json"));
-        write_through(&new, &bytes)?;
-        match fs::read(&main) {
-            Ok(old) if serde_json::from_slice::<Settings>(&old).is_ok() => {
-                let copy = self.path("settings.backup.new.json");
-                write_through(&copy, &old)?;
-                fs::rename(copy, self.path("settings.backup.json"))?;
-            }
-            Err(e) if e.kind() != io::ErrorKind::NotFound => fs::rename(&main, self.path("settings.damaged.json"))?,
-            _ => {}
+        let main = self.path("settings.json");
+        if fs::read(&main).is_err_and(|e| e.kind() != io::ErrorKind::NotFound) {
+            fs::rename(&main, self.path("settings.damaged.json"))?;
         }
-        fs::rename(new, main)?;
+        for name in ["settings.backup", "settings"] {
+            let new = self.path(&format!("{name}.new.json"));
+            write_through(&new, &bytes)?;
+            fs::rename(new, self.path(&format!("{name}.json")))?;
+        }
         File::open(&self.folder)?.sync_all()
     }
 
@@ -198,7 +195,6 @@ mod tests {
         let folder = folder("damaged");
         let store = Store::new(&folder);
         store.save(&with_speed(1.5)).unwrap();
-        store.save(&with_speed(1.75)).unwrap();
         for damage in [&b"{\"speed\": 1."[..], b"", b"\0\0\0\0", b"[1,2]"] {
             fs::write(folder.join("settings.json"), damage).unwrap();
             let (settings, told) = store.load();
@@ -206,10 +202,9 @@ mod tests {
             assert!(told.is_some());
             assert_eq!(fs::read(folder.join("settings.damaged.json")).unwrap(), damage);
         }
-        // Saving over a damaged file must not replace the good backup with it.
         store.save(&with_speed(2.0)).unwrap();
         fs::remove_file(folder.join("settings.json")).unwrap();
-        assert_eq!(store.load().0, with_speed(1.5));
+        assert_eq!(store.load().0, with_speed(2.0), "the copy has the last change too");
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -231,7 +226,7 @@ mod tests {
         store.save(&with_speed(1.5)).unwrap();
         let shut = |name: &str, mode| fs::set_permissions(folder.join(name), Permissions::from_mode(mode)).unwrap();
         shut("settings.json", 0o000);
-        assert_eq!(store.load().0, Settings::default());
+        assert_eq!(store.load().0, with_speed(1.5));
         store.save(&Settings::default()).unwrap();
         shut("settings.damaged.json", 0o600);
         let kept: Settings = serde_json::from_slice(&fs::read(folder.join("settings.damaged.json")).unwrap()).unwrap();

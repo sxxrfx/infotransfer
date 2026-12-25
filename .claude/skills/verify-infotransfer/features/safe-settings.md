@@ -18,10 +18,10 @@ Preconditions:
 
 - `$D start` has printed the state of a copy that waits.
 
-- **Damage it.** Change a setting twice, run `$D it quit`, write half a line into `target/proof/by-hand/home/settings.json`, and open the app with that folder. `notice` says that the last good copy is in use.
+- **Damage it.** Change a setting, run `$D it quit`, write half a line into `target/proof/by-hand/home/settings.json`, and open the app with that folder. `notice` says that the last good copy is in use.
 - **All of it.** Run `$D prove safe-settings`. The log and the pictures are in `target/proof/safe-settings`.
 
 ## Gotchas
 
-- The last good copy is the one before the last change.
+- Every change is written to the copy first and then to the file, so the copy has the last change too.
 - The first version's file is only read when the new app has no settings at all. Hidden copies look at `INFOTRANSFER_FIRST`, never at the user's.
