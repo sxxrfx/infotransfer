@@ -20,7 +20,7 @@ $D stop                            # ends it
 
 The copy is ready when `start` has printed `"ok": true`. It needs no other data: its folder is made new each time, in `target/proof/by-hand/home`.
 
-A hidden copy differs from the user's in five things, all set by `INFOTRANSFER_UNSEEN` and `INFOTRANSFER_SILENT`: its windows are transparent, its volume is zero, it takes no keys from the Mac, its picture in the menu bar has no width, and it has a clipboard of its own. The rest is the same code. `drive.py` runs four copies side by side, each in its own folder.
+A hidden copy differs from the user's in five things, all set by `INFOTRANSFER_UNSEEN` and `INFOTRANSFER_SILENT`: its windows are transparent, its volume is zero, it takes no keys from the Mac, its picture in the menu bar has no width, and it has a clipboard of its own. The rest is the same code. Only `escape-real` opens a copy that takes the real keys, for half a second and without its window program. `drive.py` runs four copies side by side, each in its own folder.
 
 ## Doctor
 

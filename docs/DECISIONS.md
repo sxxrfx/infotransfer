@@ -62,6 +62,10 @@ after an installation takes macOS 5 seconds, or more on a busy Mac, so it is don
 **System keys only while they mean something.** Escape and the arrows belong to InfoTransfer
 only while it reads or the key is held.
 
+**The start asks macOS two things at once.** Whether the app may see text (10 ms) and the first contact with
+the window server (11 ms) are on threads of their own. The reading key is heard as soon as both are there.
+What takes Escape and the arrows is made right after, about 13 ms later, before anybody could need it.
+
 **`cua-driver` is not inside the app.** Its 56 MB are six times the app. `drive on` starts the
 copy installed on this Mac.
 

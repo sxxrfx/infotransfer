@@ -43,7 +43,9 @@ Read every result with the `/statechart` skill of pstack. It turns a counterexam
 | `src/line.rs` | `open`, `listener` | `Lock`, `Ask`, `Clear`, `Bind` |
 | `src/face.rs` | `attend`, `face_ended` | `Window`: it may start, end, crash or hang at any time, and no other step waits for it |
 
-Sync commit: `72077ee` (the models described the code at this commit)
+The models take for granted that macOS passes Escape to the app. `take_keys` in `src/app.rs` asks for it whenever there is something to stop, and `escape-real` in `verify-infotransfer` reads from macOS that this works. In the first 13 ms after the reading key works, right after a launch, Escape still goes to the app in front.
+
+Sync commit: `9ead247` (the models described the code at this commit)
 
 | Guard | Where | What happens without it |
 | --- | --- | --- |

@@ -48,5 +48,6 @@ python3 .claude/skills/verify-infotransfer/drive.py prove       # every feature,
 sh .claude/skills/verify-order-of-events/check.sh               # Escape always silences it, in every order of events
 ```
 
-All of them run hidden and silent, on made-up pages, and leave the mouse and your own copy alone.
+All of them run hidden and silent, on made-up pages, and leave the mouse and your own copy alone. For half
+a second one step takes the real keys, to see that macOS gives them back.
 [What was checked last](VERIFIED.md).
