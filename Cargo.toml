@@ -1,0 +1,24 @@
+[package]
+name = "infotransfer"
+version = "2.0.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Select text anywhere on your Mac, tap one key, hear it read aloud."
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# macOS 27 refuses to load stripped procedural macros.
+[profile.release.build-override]
+strip = false
