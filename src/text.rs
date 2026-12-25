@@ -555,7 +555,7 @@ impl Reader<'_> {
         }
         let capitals = run.bytes().filter(u8::is_ascii_uppercase).count();
         let known = self.words.knows(&lower);
-        let (stem, plural) = match run.strip_suffix("'s").or_else(|| run.strip_suffix('s')) {
+        let (stem, plural) = match run.strip_suffix("'s").or_else(|| run.strip_suffix("'S").filter(|_| !known)).or_else(|| run.strip_suffix('s')) {
             Some(stem) if stem.len() > 1 && stem.bytes().all(|b| b.is_ascii_uppercase()) => (stem, "s"),
             _ => (run, ""),
         };
@@ -595,6 +595,10 @@ impl Reader<'_> {
                 || bytes[i].is_ascii_uppercase()
                     && (bytes[i - 1].is_ascii_lowercase() || bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase));
             if cut && i > start {
+                // Without a seam, as in "O'BRIEN", it is one word.
+                if i - start == bytes.len() {
+                    return out.push(Say::Word(lower));
+                }
                 self.letters(&run[start..i], (i < bytes.len()).then_some('-'), shouting, out);
                 start = i;
             }
@@ -622,7 +626,7 @@ impl Reader<'_> {
                 opens: i == 0 || i.checked_sub(1).is_some_and(|j| matches!(tokens[flat[j].0].after, "." | "!" | "?")),
             };
             said[i] = match say {
-                Say::Word(word) => self.word(word, &around),
+                Say::Word(word) => Some(self.word(word, &around)).filter(|said| !said.is_empty()).unwrap_or_else(|| spell(word)),
                 Say::Letters(letters) => spell(letters),
             };
         }

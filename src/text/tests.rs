@@ -129,3 +129,21 @@ fn strange_text_never_breaks_the_reader() {
         }
     }
 }
+
+#[test]
+fn shouted_words_with_an_apostrophe_are_read() {
+    let words = words();
+    let reader = Reader { words: &words, own: &[] };
+    let mut texts: Vec<String> = ["TODAY'S NEWS", "O'BRIEN", "DON'T PANIC", "IT'S", "NASA'S", "ROCK'N'ROLL", "BCD'FG", "L'ÉTÉ", "Y'ALL'D'VE", "X'Y'Z"].map(String::from).to_vec();
+    // Every way to put capitals, small letters and apostrophes in five places.
+    for mut n in 0..4usize.pow(5) {
+        texts.push((0..5).map(|_| (["K", "a", "'", "E"][n % 4], n /= 4).0).collect());
+    }
+    for text in &texts {
+        let said: usize = split(text).iter().flat_map(|part| reader.pieces(text, part)).map(|piece| piece.sounds.len()).sum();
+        assert!(said > 0 || !text.contains(char::is_alphanumeric), "{text} is silent");
+    }
+    let sounds = |text: &str| split(text).iter().flat_map(|part| reader.pieces(text, part)).flat_map(|piece| piece.sounds).collect::<Vec<_>>();
+    assert_eq!(sounds("TODAY'S NEWS"), sounds("today's news"));
+    assert_eq!(sounds("DON'T PANIC"), sounds("don't panic"));
+}
