@@ -190,6 +190,20 @@ fn a_pause_carries_on_where_it_was() {
     b.wait("the fourth word", |s| s.word == Some(14..18));
 }
 
+#[test]
+fn a_long_pause_lets_the_voice_go_and_then_carries_on() {
+    let b = bench(0);
+    // More than fits in the queue, so the voice is needed again.
+    b.reader.say(&"One two three. ".repeat(200)).unwrap();
+    b.wait("the third word", |s| s.word == Some(8..14));
+    b.reader.pause();
+    b.wait("the voice to go", |s| !s.awake);
+    assert_eq!((b.status(), b.reader.snapshot().word), (Status::Paused, Some(8..14)));
+    b.reader.resume();
+    b.wait("the fourth word", |s| s.word == Some(15..18));
+    b.wait("the voice to come back", |s| s.awake && s.status == Status::Reading);
+}
+
 /// The loud and the silent stretches that were heard, in milliseconds.
 fn stretches(heard: &[f32]) -> Vec<(bool, usize)> {
     let mut out: Vec<(bool, usize)> = Vec::new();
@@ -480,7 +494,8 @@ fn hurried_user(seed: u64) {
             "dead" => b.dead.store(below(2) == 0, SeqCst),
             "refuse" => b.refuse.store(below(3) as usize, SeqCst),
             "hang" => b.hangs.store(below(3) == 0, SeqCst),
-            "wait" => std::thread::sleep(Duration::from_millis(below(60))),
+            // Now and then long enough for the voice to be let go.
+            "wait" => std::thread::sleep(Duration::from_millis(if below(8) == 0 { 600 } else { below(60) })),
             _ => {}
         }
         std::thread::sleep(Duration::from_millis([0, 0, 5, 40][below(4) as usize]));

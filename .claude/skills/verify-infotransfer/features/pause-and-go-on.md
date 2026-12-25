@@ -7,6 +7,7 @@ A tap while something is read pauses it. The next tap goes on from the same word
 - `pause-tap` pauses with a tap and stays at the same word.
 - `go-on-tap` goes on from there with the next tap.
 - `pause-command` does the same from the command line.
+- `pause-long` lets the voice go after twenty seconds of pause, and still goes on at once.
 - `pause-hanging-app` pauses at once even when the app in front does not answer.
 - `pause-lock` pauses when the Mac sleeps or its screen locks.
 

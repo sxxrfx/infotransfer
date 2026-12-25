@@ -375,7 +375,7 @@ impl Worker {
     fn run(&mut self, inbox: &Receiver<Order>) {
         hurry();
         loop {
-            let busy = self.session.is_some() || self.running;
+            let busy = self.running || self.session.as_ref().is_some_and(|s| !s.paused);
             let wait = match () {
                 _ if self.wants_to_speak() => Duration::ZERO,
                 _ if busy => Duration::from_millis(15),
@@ -450,6 +450,10 @@ impl Worker {
                     session.paused = false;
                     self.start_output(|_| {});
                     self.let_out();
+                    // After a long pause the voice loads while the sound made before is heard.
+                    if !self.awake {
+                        self.wake();
+                    }
                 }
             }
             Order::Stop(turn) => self.end(turn),
@@ -601,7 +605,7 @@ impl Worker {
 
     fn wants_to_speak(&self) -> bool {
         self.session.as_ref().is_some_and(|s| {
-            let enough = s.held.is_some() && s.said_anything;
+            let enough = s.held.is_some() && s.said_anything || s.paused && !self.awake;
             !s.ended && !enough && s.waiting.len() < RATE && self.queue.room() > 0
         })
     }
@@ -662,14 +666,8 @@ impl Worker {
             self.alive = (asked, Instant::now());
         }
         let Some(session) = &self.session else {
-            if self.running && self.last_use.elapsed() > Duration::from_millis(400) {
-                self.stop_output();
-            }
-            if self.awake && !self.running && self.last_use.elapsed() >= self.timing.rest {
-                self.speaker.rest();
-                self.set_awake(false);
+            if self.rest() {
                 self.queue.empty();
-                give_memory_back();
             }
             return;
         };
@@ -680,9 +678,7 @@ impl Worker {
             return;
         }
         if session.paused {
-            if self.running && self.last_use.elapsed() > Duration::from_millis(400) {
-                self.stop_output();
-            }
+            self.rest();
             return;
         }
         if let Some(First { at, ahead }) = self.queue.first() {
@@ -728,6 +724,20 @@ impl Worker {
                 self.start_output(|_| {});
             }
         }
+    }
+
+    /// Lets go of the sound output after a moment of quiet, and of the voice after a long one.
+    fn rest(&mut self) -> bool {
+        if self.running && self.last_use.elapsed() > Duration::from_millis(400) {
+            self.stop_output();
+        }
+        let long = self.awake && !self.running && self.last_use.elapsed() >= self.timing.rest;
+        if long {
+            self.speaker.rest();
+            self.set_awake(false);
+            give_memory_back();
+        }
+        long
     }
 
     /// Ends the reading of one turn. A newer reading may already be waiting in
