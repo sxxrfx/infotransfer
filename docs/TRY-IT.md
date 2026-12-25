@@ -20,7 +20,7 @@
 | Hold right Option and drag | Read what is in the box, pictures too |
 | Escape | Stop |
 
-The blossom in the menu bar opens the settings.
+The five small bars in the menu bar open the settings.
 
 After every new build macOS sees a different app and asks for the permission again. If the switch
 in System Settings is already on, turn it off and on.
@@ -33,5 +33,6 @@ it help
 it read "Hello there."
 it set speed=1.3 begin=page
 it state
-it screenshot settings.png settings
+it show settings
+it screenshot settings.png
 ```

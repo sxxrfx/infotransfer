@@ -176,8 +176,9 @@ final class App: NSObject, NSApplicationDelegate {
 
     private static func picture(_ name: String?, _ look: String?) -> Data? {
         if name == "marks" { return Marks.shared.isShowing ? Marks.shared.picture().tiffRepresentation.flatMap(NSBitmapImageRep.init)?.representation(using: .png, properties: [:]) : nil }
-        let bar = Bar.shared.isShowing ? Bar.shared : nil
-        guard let view = name == "bar" ? bar : Windows.shared.window?.contentView ?? bar, !view.bounds.isEmpty, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        let bar = Bar.shared.isShowing && [nil, "bar"].contains(name) ? Bar.shared : nil
+        let window = [nil, Windows.shared.name].contains(name) ? Windows.shared.window?.contentView : nil
+        guard let view = window ?? bar, !view.bounds.isEmpty, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
         view.window?.appearance = look.flatMap { NSAppearance(named: $0 == "light" ? .aqua : .darkAqua) }
         defer { view.window?.appearance = nil }
         view.effectiveAppearance.performAsCurrentDrawingAppearance {
