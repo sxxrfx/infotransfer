@@ -5,8 +5,10 @@ use crate::sound::{Breath, Tone, audible, fade_edges};
 use crate::text::{Part, Reader};
 use crate::voice::{RATE, STEP, Voice};
 use crate::words::Words;
+use std::ffi::c_void;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::ptr::null_mut;
 
 pub struct Spoken {
     pub samples: Vec<f32>,
@@ -22,6 +24,24 @@ pub trait Speaker: Send {
     fn wake(&mut self) -> Result<(), String> {
         Ok(())
     }
+}
+
+#[link(name = "compression")]
+unsafe extern "C" {
+    fn compression_decode_buffer(out: *mut u8, room: usize, packed: *const u8, size: usize, scratch: *mut c_void, kind: u32) -> usize;
+}
+
+/// The app holds its files compressed with Apple's LZFSE; `data/` holds them plain.
+fn unpacked(file: Vec<u8>) -> Vec<u8> {
+    const LZFSE: u32 = 0x801;
+    if !file.starts_with(b"bvx") {
+        return file;
+    }
+    let mut out = vec![0; file.len() * 2];
+    // SAFETY: the call reads `file` and writes at most `out.len()` bytes.
+    let size = unsafe { compression_decode_buffer(out.as_mut_ptr(), out.len(), file.as_ptr(), file.len(), null_mut(), LZFSE) };
+    out.truncate(size);
+    out
 }
 
 /// The voice "Heart".
@@ -43,8 +63,8 @@ impl Speaker for Heart {
         if self.awake.is_none() {
             let missing = |_| "The voice is missing from the app. Please copy InfoTransfer to this Mac again.".to_string();
             let damaged = || "The voice file is damaged. Please copy InfoTransfer to this Mac again.".to_string();
-            let voice = std::fs::read(self.folder.join("voice.bin")).map_err(missing)?;
-            let words = std::fs::read(self.folder.join("words.bin")).map_err(missing)?;
+            let read = |name| std::fs::read(self.folder.join(name)).map(unpacked).map_err(missing);
+            let (voice, words) = (read("voice.bin")?, read("words.bin")?);
             let voice = Voice::new(&voice).ok_or_else(damaged)?;
             self.awake = Some((voice, Words::new(&words).ok_or_else(damaged)?));
         }
