@@ -3,25 +3,107 @@ import ApplicationServices
 
 /// Text found on the screen. Places count from the top left of the main screen.
 struct Found {
+    /// A paragraph, and where it is.
+    struct Block {
+        var letters: NSRange, isHead = false
+        /// Where all of it and some of its letters are right now, if the other app says.
+        var frame: () -> CGRect? = { nil }
+        var spot: (NSRange) -> CGRect? = { _ in nil }
+    }
+
     var text: String
-    var frame = CGRect.null
+    var blocks: [Block] = []
     var app: pid_t = 0
-    /// Where some of the letters are right now, if the other app says.
-    var spot: (NSRange) -> CGRect? = { _ in nil }
+    /// The user pointed at this letter instead of selecting.
+    var at: Int?
+    /// Whether this is all there is, or `page` can find more.
+    var isWhole = false
+    var page: () -> Found? = { nil }
+    /// The part of the window that shows the text; the rest is scrolled away.
+    var view: () -> CGRect? = { nil }
+    var isPicture = false
+
+    init(_ text: String, app: pid_t = 0, isHead: Bool = false, frame: @escaping () -> CGRect? = { nil }, spot: @escaping (NSRange) -> CGRect? = { _ in nil }) {
+        (self.text, self.app) = (text, app)
+        blocks = [Block(letters: NSRange(location: 0, length: text.utf16.count), isHead: isHead, frame: frame, spot: spot)]
+    }
 
     static func join(_ parts: [Found]) -> Found? {
-        guard let first = parts.first else { return nil }
-        guard parts.count > 1 else { return first }
-        var starts: [Int] = [], text = ""
-        for part in parts {
-            if !text.isEmpty { text += "\n\n" }
-            starts.append(text.utf16.count)
-            text += part.text
+        guard var all = parts.first else { return nil }
+        for part in parts.dropFirst() {
+            all.text += "\n\n"
+            let start = all.text.utf16.count
+            all.text += part.text
+            all.blocks += part.blocks.map { block in
+                var block = block
+                block.letters.location += start
+                return block
+            }
         }
-        return Found(text: text, frame: parts.reduce(.null) { $0.union($1.frame) }, app: first.app) { range in
-            guard let i = starts.lastIndex(where: { $0 <= range.location }) else { return nil }
-            return parts[i].spot(NSRange(location: range.location - starts[i], length: range.length))
+        return all
+    }
+
+    /// The request that reads this.
+    func request(_ size: String) -> [String: Any] {
+        var out: [String: Any] = ["text": text, "whole": isWhole, "heads": blocks.filter(\.isHead).map(\.letters.location)]
+        if let at { (out["at"], out["size"]) = (at, size) }
+        return out
+    }
+
+    func block(of letter: Int) -> Int? { blocks.lastIndex { $0.letters.location <= letter } }
+
+    func spot(_ range: NSRange) -> CGRect? {
+        guard let i = block(of: range.location), NSMaxRange(range) <= NSMaxRange(blocks[i].letters) else { return nil }
+        return blocks[i].spot(NSRange(location: range.location - blocks[i].letters.location, length: range.length))
+    }
+
+    private func words(in range: NSRange) -> [NSRange] {
+        let letters = text as NSString, space = CharacterSet.whitespacesAndNewlines
+        var out: [NSRange] = [], place = range.location
+        while place < NSMaxRange(range) {
+            let gap = letters.rangeOfCharacter(from: space, range: NSRange(location: place, length: NSMaxRange(range) - place))
+            let end = gap.length == 0 ? NSMaxRange(range) : gap.location
+            if end > place { out.append(NSRange(location: place, length: end - place)) }
+            place = end + max(1, gap.length)
         }
+        return out
+    }
+
+    /// The word of a block at a place on the screen, found in a few questions.
+    func letter(at point: CGPoint, in block: Int) -> Int {
+        let words = words(in: blocks[block].letters)
+        var (low, high) = (0, words.count)
+        while low + 1 < high {
+            let middle = (low + high) / 2
+            guard let box = spot(words[middle]) else { break }
+            let later = point.y > box.maxY || point.y > box.minY && point.x >= box.minX
+            if later { low = middle } else { high = middle }
+        }
+        return words.isEmpty ? blocks[block].letters.location : words[low].location
+    }
+
+    /// Where a piece of the text is, around one of its letters: whole
+    /// paragraphs as one box, parts of one line by line.
+    func boxes(of piece: NSRange, around letter: Int) -> [CGRect] {
+        guard let middle = block(of: letter) else { return [] }
+        let view = view() ?? .infinite
+        var out: [CGRect] = []
+        func add(_ i: Int) -> Bool {
+            let letters = blocks[i].letters, part = NSIntersectionRange(piece, letters)
+            guard part.length > 0 else { return false }
+            if part.length == letters.length {
+                guard let box = blocks[i].frame()?.intersection(view), !box.isEmpty else { return false }
+                out.append(box)
+                return true
+            }
+            for box in words(in: part).prefix(200).compactMap(spot) where view.intersects(box) {
+                if let last = out.last, abs(last.midY - box.midY) < box.height / 2 { out[out.count - 1] = last.union(box) } else { out.append(box) }
+            }
+            return true
+        }
+        for i in middle..<blocks.count where !add(i) { break }
+        for i in stride(from: middle - 1, through: 0, by: -1) where !add(i) { break }
+        return out
     }
 }
 
@@ -120,7 +202,8 @@ enum Eyes {
                 focus = element(raw(root, "AXFocusedUIElement"))
             }
         }
-        guard let focus else { return nil }
+        // Some web pages have a selection without saying that they have the focus.
+        guard let focus = focus ?? window(of: root).flatMap(webPage) else { return nil }
         if look(focus).isSecret { throw Refusal.password }
 
         var next: AXUIElement? = focus
@@ -128,31 +211,41 @@ enum Eyes {
             guard let page = next else { break }
             if let marked = raw(page, "AXSelectedTextMarkerRange"), let text = ask(page, "AXStringForTextMarkerRange", marked) as? String, !text.blank {
                 let start = ask(page, "AXStartTextMarkerForTextMarkerRange", marked) ?? marked
-                let letters = text as NSString
-                return Found(text: text, frame: rect(ask(page, "AXBoundsForTextMarkerRange", marked)) ?? .null, app: app) {
-                    bounds(page, from: start, $0, expecting: letters.substring(with: $0))
-                }
+                let letters = text as NSString, frame = { rect(ask(page, "AXBoundsForTextMarkerRange", marked)) }
+                var found = Found(text, app: app, frame: frame) { bounds(page, from: start, $0, expecting: letters.substring(with: $0)) }
+                found.view = view(around: page)
+                found.page = { Self.page(in: app, around: frame()) }
+                return found
             }
             if let text = text(page, "AXSelectedText"), !text.blank {
-                guard let chosen = range(raw(page, "AXSelectedTextRange")) else { return Found(text: text, app: app) }
-                return Found(text: text, frame: bounds(page, chosen) ?? .null, app: app) {
-                    bounds(page, NSRange(location: chosen.location + $0.location, length: $0.length))
+                guard let chosen = range(raw(page, "AXSelectedTextRange")) else { return Found(text, app: app) }
+                let frame = { bounds(page, chosen) }
+                var found = Found(text, app: app, frame: frame) { bounds(page, NSRange(location: chosen.location + $0.location, length: $0.length)) }
+                found.view = view(around: page)
+                found.page = {
+                    let node = look(page)
+                    return node.isEditor ? editor(page, node, app, at: chosen.location) : Self.page(in: app, around: frame())
                 }
+                return found
             }
             next = element(raw(page, "AXParent"))
         }
         return nil
     }
 
+    /// The practice sentence of the first launch: what is selected of it, or all.
     private static func ownSelection() -> Found? {
-        guard let view = Windows.shared.practice, view.selectedRange().length > 0 else { return nil }
-        let chosen = view.selectedRange()
-        return Found(text: (view.string as NSString).substring(with: chosen), app: getpid()) { [weak view] range in
+        guard let view = Windows.shared.practice else { return nil }
+        let all = NSRange(location: 0, length: view.string.utf16.count), chosen = view.selectedRange().length > 0 ? view.selectedRange() : all
+        let spot = { [weak view] (range: NSRange) in
             onMain {
-                guard let view, view.window != nil else { return nil }
+                guard let view, view.window != nil else { return CGRect?.none }
                 return flip(view.firstRect(forCharacterRange: NSRange(location: chosen.location + range.location, length: range.length), actualRange: nil))
             }
         }
+        var found = Found((view.string as NSString).substring(with: chosen), app: getpid(), spot: spot)
+        (found.isWhole, found.at) = (true, chosen == all ? 0 : nil)
+        return found
     }
 
     /// Between places that count from the top and places that count from the bottom.
@@ -162,28 +255,31 @@ enum Eyes {
 
     // MARK: Blocks of text
 
-    private static func appAt(_ point: CGPoint) -> (AXUIElement, pid_t)? {
+    private static func hit(_ point: CGPoint, _ only: pid_t? = nil) -> (AXUIElement, pid_t)? {
         var hit: AXUIElement?, app: pid_t = 0
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success, let hit else { return nil }
+        let root = only.map(AXUIElementCreateApplication) ?? AXUIElementCreateSystemWide()
+        AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit)
+        guard let hit = hit ?? only.flatMap({ _ in window(of: root) }) else { return nil }
         AXUIElementGetPid(hit, &app)
         return (hit, app)
     }
 
-    static func isShowing(_ app: pid_t, at point: CGPoint) -> Bool { appAt(point)?.1 == app }
+    static func isShowing(_ app: pid_t, at point: CGPoint) -> Bool { App.unseen || hit(point)?.1 == app }
 
-    /// The paragraph at a place on the screen, and all that follows it when asked.
-    static func block(at point: CGPoint, andOn: Bool) throws -> Found? {
+    /// The paragraph at a place on the screen, of one app or of the one in front there.
+    static func block(at point: CGPoint, in only: pid_t? = nil, exactly: Bool) throws -> Found? {
         guard allowed else { throw Refusal.text }
-        guard let (hit, app) = appAt(point) else { return nil }
-        let node = look(hit)
+        guard let (first, app) = hit(point, only) else { return nil }
+        var hit = first, node = look(first)
+        // Some apps answer with a whole pane; its text is further in.
+        for _ in 0..<40 where !node.isInline && !node.isEditor {
+            guard let inner = node.children.prefix(100).lazy.map({ ($0, look($0)) }).last(where: { $0.1.frame.contains(point) }) else { break }
+            (hit, node) = inner
+        }
         if node.isSecret { throw Refusal.password }
-        var found: Found?
         if node.isEditor {
             var spot = point
-            let letter = AXValueCreate(.cgPoint, &spot).flatMap { range(ask(hit, "AXRangeForPosition", $0)) }?.location ?? 0
-            let parts = paragraphs(hit, node, app)
-            guard let i = parts.lastIndex(where: { $0.start <= letter }) else { return nil }
-            return Found.join(parts[i...(andOn ? parts.count - 1 : i)].map(\.found))
+            return editor(hit, node, app, at: AXValueCreate(.cgPoint, &spot).flatMap { range(ask(hit, "AXRangeForPosition", $0)) }?.location ?? 0)
         }
         // Climb out of links and bold words to the block that holds the line.
         var block = hit, inside = node
@@ -193,28 +289,44 @@ enum Eyes {
         }
         var walk = Walk(app: app, limit: 400)
         walk.go(block, inside)
-        found = walk.found.first { $0.frame.insetBy(dx: -4, dy: -4).contains(point) }
-        guard andOn, let start = found else { return found }
-        let all = sections(in: app)
-        guard let i = all.firstIndex(where: { $0.text == start.text && $0.frame.intersects(start.frame) }) else { return found }
-        return Found.join(Array(all[i...]))
+        guard var found = walk.found.first(where: { $0.blocks[0].frame()?.insetBy(dx: -4, dy: -4).contains(point) == true }) else { return nil }
+        found.at = exactly ? found.letter(at: point, in: 0) : 0
+        found.view = view(around: block)
+        let frame = found.blocks[0].frame
+        found.page = { page(in: app, around: frame()) }
+        return found
     }
 
-    private static func paragraphs(_ element: AXUIElement, _ node: Node, _ app: pid_t) -> [(start: Int, found: Found)] {
-        guard let text = node.value as? NSString else { return [] }
-        var out: [(Int, Found)] = []
-        text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byParagraphs) { part, place, _, stop in
-            guard let part, !part.blank else { return }
-            out.append((place.location, Found(text: part, frame: .null, app: app) { bounds(element, NSRange(location: place.location + $0.location, length: $0.length)) }))
-            if out.count >= 4000 { stop.pointee = true }
+    /// All text of an editor, with its lines as they are.
+    private static func editor(_ element: AXUIElement, _ node: Node, _ app: pid_t, at: Int) -> Found? {
+        guard let text = node.value as? NSString, !(text as String).blank else { return nil }
+        var found = Found(text as String, app: app)
+        (found.at, found.isWhole, found.blocks, found.view) = (at, true, [], view(around: element))
+        text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: [.byParagraphs, .substringNotRequired]) { _, place, _, stop in
+            guard place.length > 0 else { return }
+            found.blocks.append(Found.Block(letters: place, frame: { bounds(element, place) }) { bounds(element, NSRange(location: place.location + $0.location, length: $0.length)) })
+            stop.pointee = ObjCBool(found.blocks.count >= 20_000)
         }
-        return out
+        return found
+    }
+
+    /// The nearest part of a window that scrolls, or that holds a web page.
+    private static func view(around element: AXUIElement) -> () -> CGRect? {
+        var next: AXUIElement? = element, web: AXUIElement?
+        for _ in 0..<40 {
+            guard let here = next, let role = text(here, "AXRole"), role != "AXWindow" else { break }
+            if role == "AXScrollArea" { return { rect(raw(here, "AXFrame")) } }
+            if role == "AXWebArea" { web = here }
+            next = Self.element(raw(here, "AXParent"))
+        }
+        return { web.flatMap { rect(raw($0, "AXFrame")) } }
     }
 
     private struct Walk {
         let app: pid_t
         var limit: Int
         var found: [Found] = []
+        private var isHead = false
         private let ends = CFAbsoluteTimeGetCurrent() + 1.5
         private static let skipped: Set = ["AXMenuBar", "AXToolbar", "AXButton", "AXScrollBar", "AXPopUpButton", "AXMenuButton", "AXCheckBox", "AXRadioButton", "AXSlider", "AXSplitter", "AXMenu"]
 
@@ -224,9 +336,10 @@ enum Eyes {
             guard limit > 0, depth < 60, CFAbsoluteTimeGetCurrent() < ends else { return }
             if node.isText { return flush([(element, node)]) }
             if node.isEditor {
-                found += node.isSecret || node.role != "AXTextArea" ? [] : paragraphs(element, node, app).map(\.found)
+                if node.role == "AXTextArea", let text = editor(element, node, app, at: 0) { found.append(text) }
                 return
             }
+            isHead = node.role == "AXHeading"
             var line: [(AXUIElement, Node)] = []
             for child in node.children {
                 limit -= 1
@@ -241,6 +354,7 @@ enum Eyes {
                     flush(line)
                     line = []
                     go(child, inner, depth + 1)
+                    isHead = false
                 }
             }
             flush(line)
@@ -256,16 +370,19 @@ enum Eyes {
         }
 
         private mutating func flush(_ line: [(AXUIElement, Node)]) {
-            var parts: [(start: Int, length: Int, element: AXUIElement)] = [], text = "", frame = CGRect.null
+            var parts: [(start: Int, length: Int, element: AXUIElement)] = [], text = ""
             for (element, node) in line {
                 guard let words = node.value as? String else { continue }
                 parts.append((text.utf16.count, words.utf16.count, element))
                 text += words
-                frame = frame.union(node.frame)
             }
             guard !text.blank else { return }
-            found.append(Found(text: text, frame: frame, app: app) { range in
-                guard let part = parts.last(where: { $0.start <= range.location }), range.location + range.length <= part.start + part.length else { return nil }
+            let frame = { () -> CGRect? in
+                let all = parts.compactMap { rect(raw($0.element, "AXFrame")) }.reduce(CGRect.null) { $0.union($1) }
+                return all.isNull ? nil : all
+            }
+            found.append(Found(text, app: app, isHead: isHead, frame: frame) { range in
+                guard let part = parts.last(where: { $0.start <= range.location }), NSMaxRange(range) <= part.start + part.length else { return nil }
                 return letters(part.element, NSRange(location: range.location - part.start, length: range.length))
             })
         }
@@ -279,14 +396,22 @@ enum Eyes {
         return bounds(element, from: start, range, expecting: text.substring(with: range))
     }
 
-    /// Every block in the front window of an app, in reading order.
-    static func sections(in app: pid_t) -> [Found] {
+    /// All the text in the front window of an app, in reading order. `at` is
+    /// where the text begins that is inside `frame` now.
+    static func page(in app: pid_t, around frame: CGRect? = nil) -> Found? {
         let root = AXUIElementCreateApplication(app)
-        guard let window = element(raw(root, "AXFocusedWindow")) ?? element((raw(root, "AXWindows") as? [AnyObject])?.first) else { return [] }
+        guard let window = window(of: root) else { return nil }
         let page = webPage(in: window) ?? window
         var walk = Walk(app: app, limit: 5000)
         walk.go(page, look(page))
-        return walk.found
+        guard var found = Found.join(walk.found) else { return nil }
+        let first = frame.flatMap { frame in found.blocks.first { $0.frame()?.intersects(frame) == true } }
+        (found.isWhole, found.at, found.view) = (true, first?.letters.location, view(around: page))
+        return found
+    }
+
+    private static func window(of app: AXUIElement) -> AXUIElement? {
+        element(raw(app, "AXFocusedWindow")) ?? element((raw(app, "AXWindows") as? [AnyObject])?.first)
     }
 
     private static func webPage(in window: AXUIElement) -> AXUIElement? {
@@ -301,42 +426,6 @@ enum Eyes {
             row = next
         }
         return nil
-    }
-
-    static func windowFrame(of app: pid_t) -> CGRect? {
-        element(raw(AXUIElementCreateApplication(app), "AXFocusedWindow")).flatMap { rect(raw($0, "AXFrame")) }
-    }
-
-    /// At most nine sections that can be seen now, each with a number key.
-    static func numbered(in app: pid_t, andOn: Bool) throws -> [Found] {
-        guard allowed else { throw Refusal.text }
-        guard let window = windowFrame(of: app) else { return [] }
-        let all = sections(in: app).map { part -> Found in
-            guard part.frame.isNull else { return part }
-            // Editors only know where the letters on the screen are.
-            var part = part
-            let length = part.text.utf16.count
-            part.frame = [0, length - 1].compactMap { part.spot(NSRange(location: $0, length: 1)) }.reduce(.null) { $0.union($1) }
-            return part
-        }
-        func seen(_ part: Found) -> Bool { !part.frame.isNull && window.insetBy(dx: 0, dy: 8).contains(CGPoint(x: part.frame.midX, y: max(part.frame.minY, min(part.frame.midY, window.maxY - 20)))) }
-        guard let first = all.firstIndex(where: seen), let last = all.lastIndex(where: seen) else { return [] }
-        var groups = all[first...last].filter(seen).map { [$0] }
-        // Short neighbours belong together: a heading with its text, items of a list.
-        while groups.count > 9 {
-            let sizes = groups.map { $0.reduce(0) { $0 + $1.text.count } }
-            let i = (0..<groups.count - 1).min { sizes[$0] + sizes[$0 + 1] < sizes[$1] + sizes[$1 + 1] } ?? 0
-            groups[i] += groups.remove(at: i + 1)
-        }
-        let parts = groups.compactMap(Found.join)
-        guard andOn else { return parts }
-        // Carrying on: each number reads from there to the end of the page.
-        let rest = Array(all[(last + 1)...])
-        return parts.indices.compactMap { i in
-            var whole = Found.join(Array(parts[i...]) + rest)
-            whole?.frame = parts[i].frame
-            return whole
-        }
     }
 }
 

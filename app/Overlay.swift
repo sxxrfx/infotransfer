@@ -2,219 +2,258 @@ import AppKit
 
 /// A window that floats above everything and never takes the keyboard.
 class Floating: NSPanel {
-    init() {
+    init(_ view: NSView) {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         (isOpaque, hasShadow, ignoresMouseEvents, hidesOnDeactivate, isReleasedWhenClosed) = (false, false, true, false, false)
         backgroundColor = .clear
         level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         if App.unseen { alphaValue = 0 }
+        contentView = view
     }
 
     override var canBecomeKey: Bool { false }
+
+    static func screen(at point: CGPoint) -> NSScreen { NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.screens[0] }
 }
 
-/// The line at the bottom of the screen: the words being read, or a notice.
-final class Caption: Flipped {
-    enum Showing: Equatable {
-        case nothing
-        case words(line: [String], now: Int, note: String)
-        case notice(String, button: String?)
+/// The bar at the bottom of the screen: how much is read, pause and speed, or a notice.
+final class Bar: Flipped {
+    enum Now { case nothing, reading, paused, resting }
+
+    struct Look: Equatable {
+        var isHolding = false, speed = 1.0
+        var notice: String?, button = false
+        var isLooking = false
+        var now = Now.nothing
+        var sizes: [String] = [], size: String?
+        var hasLine = false, isSmall = false
     }
 
-    static let shared = Caption(frame: .zero)
+    static let shared = Bar(frame: .zero)
     private lazy var panel: Floating = {
-        let panel = Floating()
+        let panel = Floating(self)
         panel.hasShadow = true
-        panel.contentView = self
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         return panel
     }()
-    private(set) var showing = Showing.nothing
-    private static let size: CGFloat = 20
+    private(set) var look = Look()
+    private(set) var isHovered = false
+    private var words = Words(frame: .zero)
 
-    var text: String? {
-        switch showing {
-        case .nothing: nil
-        case .words(let line, _, _): line.joined(separator: " ")
-        case .notice(let notice, _): notice
-        }
+    var isShowing: Bool { !subviews.isEmpty }
+    /// What it says, for the command line.
+    var text: String? { look.notice ?? (look.isLooking ? "Looking at the picture" : look.hasLine ? words.line.joined(separator: " ") : nil) }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = true; Stage.show() }
+    override func mouseExited(with event: NSEvent) { isHovered = false; Stage.refresh() }
+
+    func line(_ line: [String], now: Int) {
+        guard line != words.line || now != words.now else { return }
+        (words.line, words.now) = (line, now)
+        words.needsDisplay = true
     }
 
-    func show(_ new: Showing, act: @escaping () -> Void = {}) {
-        guard new != showing else { return }
-        showing = new
+    func show(_ new: Look) {
+        guard new != look else { return }
+        let old = look
+        look = new
         subviews.forEach { $0.removeFromSuperview() }
-        var width: CGFloat = 44, height: CGFloat = 52
-        switch new {
-        case .nothing: return panel.orderOut(nil)
-        case .words(let line, _, let note):
-            width += line.joined(separator: " ").width(Self.size) + (note.isEmpty ? 0 : 18 + note.width(15))
-        case .notice(let notice, let button):
-            width += notice.width(Self.size)
-            if let button {
-                let view = Button(button, .second, act: act)
-                put(view, width - 4, 10, view.room, 38)
-                (width, height) = (width + view.room + 8, 58)
+        var rows: [Row] = []
+        if let notice = new.notice {
+            var row = Row(height: 46, gap: 14, pad: 14)
+            row.add(label(notice, 18), notice.width(18) + 6, 24)
+            if new.button {
+                let button = Button("Open the list", .second) { notice == Refusal.text.notice ? Eyes.ask() : Sight.ask() }
+                row.add(button, button.room, 34)
             }
-            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: notice, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            rows = [row]
+            if notice != old.notice {
+                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: notice, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            }
+        } else if new.isLooking {
+            var row = Row(height: 46, gap: 10, pad: 14)
+            row.add(Spinner(frame: .zero), 16, 16)
+            row.add(label("Looking at the picture", 18), "Looking at the picture".width(18) + 6, 24)
+            rows = [row]
+        } else {
+            if new.hasLine {
+                if !old.hasLine { (words.line, words.now) = ([], 0) }
+                var row = Row(height: 46, gap: 0)
+                row.add(words, new.isSmall ? 560 : 700, 46)
+                rows.append(row)
+            }
+            if new.now != .nothing { rows.append(controls(new)) }
+            if new.isHolding { rows.append(help(new.now != .nothing)) }
         }
-        panel.ignoresMouseEvents = subviews.isEmpty || App.unseen
-        let mouse = NSEvent.mouseLocation
-        let screen = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.screens[0]).visibleFrame
-        width = min(width, screen.width - 40)
-        panel.setFrame(CGRect(x: (screen.midX - width / 2).rounded(), y: screen.minY + 72, width: width, height: height), display: true)
-        needsDisplay = true
+        guard !rows.isEmpty else {
+            isHovered = false
+            return panel.orderOut(nil)
+        }
+
+        let screen = Floating.screen(at: panel.isVisible ? CGPoint(x: panel.frame.midX, y: panel.frame.midY) : NSEvent.mouseLocation).visibleFrame
+        let width = min(screen.width - 40, (rows.map(\.width).max() ?? 0) + 12), height = rows.reduce(12) { $0 + $1.height }
+        panel.setFrame(CGRect(x: (screen.midX - width / 2).rounded(), y: screen.minY + 72, width: width, height: height), display: false)
+        var y: CGFloat = 6
+        for row in rows {
+            row.place(in: self, y, width)
+            y += row.height
+        }
+        panel.ignoresMouseEvents = App.unseen || !everything.contains { $0 is Press }
+        redraw()
         panel.orderFrontRegardless()
+        panel.invalidateShadow()
+    }
+
+    private func controls(_ look: Look) -> Row {
+        var row = Row(height: 40, gap: 2)
+        for size in look.sizes where size == look.size || !look.isSmall {
+            let chip = Choice(size.capitalized, .chip, isOn: { size == look.size }) { Core.run("size", ["name": size]) }
+            row.add(chip, size.capitalized.width(16, .semibold) + 26, 38)
+        }
+        if look.size == "word", Windows.shared.practice == nil {
+            let fix = Button("Say it differently", .link) { Windows.shared.teach(Core.state.text ?? self.words.line.first ?? "") }
+            row.add(Flipped(), 11, 1)
+            row.add(fix, fix.room + 11, 38)
+        }
+        if !look.isSmall, !look.sizes.isEmpty { row.add(Rule(), 13, 26) }
+        switch look.now {
+        case .reading: row.add(Round("Pause", .pause) { Core.run("toggle") }, 38, 38)
+        case .paused: row.add(Round("Go on", .play) { Core.run("toggle") }, 38, 38)
+        default: row.add(Round("Read it again", .play) { Core.run("again") }, 38, 38)
+        }
+        if !look.isSmall {
+            row.add(Round("Slower", .minus) { Core.run("slower") }, 38, 38)
+            let speed = label(speedText(look.speed), 16)
+            speed.alignment = .center
+            row.add(speed, 54, 19)
+            row.add(Round("Faster", .plus) { Core.run("faster") }, 38, 38)
+        }
+        return row
+    }
+
+    private func help(_ live: Bool) -> Row {
+        var row = Row(height: 30, gap: 6, pad: 12)
+        for (key, what) in [("← →", "Less or more"), ("↑ ↓", "Speed"), ("Drag", "Read what is in the box")].suffix(live ? 3 : 1) {
+            row.add(label(key, 14, .semibold), key.width(14, .semibold) + 6, 18)
+            row.add(label(what, 14, .regular, Sakura.soft), what.width(14) + 14, 18)
+        }
+        return row
     }
 
     override func draw(_ dirty: NSRect) {
-        bounds.fill(Sakura.back, round: 16)
-        bounds.outline(Sakura.edge, round: 16)
-        var x: CGFloat = 22
-        func word(_ text: String, _ size: CGFloat, _ color: NSColor, lit: Bool = false) {
-            let width = text.width(size)
-            let box = CGRect(x: x, y: 0, width: width, height: bounds.height)
-            if lit { box.insetBy(dx: -5, dy: 11).fill(Sakura.glow, round: 5) }
-            text.draw(in: box, size, .regular, color)
-            x += width
+        bounds.fill(Sakura.back, round: 18)
+        bounds.outline(Sakura.edge, round: 18)
+    }
+
+    /// Views beside each other, in the middle of the bar.
+    private struct Row {
+        let height: CGFloat, gap: CGFloat
+        private(set) var width: CGFloat
+        private var views: [(NSView, CGFloat, CGFloat)] = []
+
+        /// `pad` is room at both ends; a row of buttons brings its own.
+        init(height: CGFloat, gap: CGFloat, pad: CGFloat = 0) { (self.height, self.gap, width) = (height, gap, pad * 2) }
+
+        mutating func add(_ view: NSView, _ wide: CGFloat, _ tall: CGFloat) {
+            width += wide + (views.isEmpty ? 0 : gap)
+            views.append((view, wide, tall))
         }
-        switch showing {
-        case .nothing: break
-        case .words(let line, let now, let note):
-            let space = " ".width(Self.size)
-            for (i, text) in line.enumerated() {
-                word(text, Self.size, i < now ? Sakura.soft : Sakura.ink, lit: i == now)
-                x += space
+
+        func place(in bar: Flipped, _ y: CGFloat, _ whole: CGFloat) {
+            var x = ((whole - views.reduce(CGFloat(views.count - 1) * gap) { $0 + $1.1 }) / 2).rounded()
+            for (view, wide, tall) in views {
+                bar.put(view, x, y + (height - tall) / 2, wide, tall)
+                x += wide + gap
             }
-            x += 18 - space
-            word(note, 15, Sakura.soft)
-        case .notice(let notice, _): word(notice, Self.size, Sakura.ink)
+        }
+    }
+
+    /// A line of the text, for when the words cannot be marked where they are.
+    private final class Words: Flipped {
+        var line: [String] = [], now = 0
+
+        override func draw(_ dirty: NSRect) {
+            let space: CGFloat = 8, widths = line.map { $0.width(19) }
+            var x = max(8, (bounds.width - widths.reduce(0, +) - space * CGFloat(max(0, line.count - 1))) / 2)
+            for (i, (text, wide)) in zip(line, widths).enumerated() {
+                let box = CGRect(x: x, y: 0, width: wide, height: bounds.height)
+                if i == now { box.insetBy(dx: -5, dy: 9).fill(Sakura.glow, round: 5) }
+                text.draw(in: box, 19, .regular, i < now ? Sakura.soft : Sakura.ink)
+                x += wide + space
+            }
+        }
+    }
+
+    private final class Rule: Flipped {
+        override func draw(_ dirty: NSRect) { CGRect(x: 6, y: 0, width: 1, height: bounds.height).fill(Sakura.line) }
+    }
+
+    private final class Spinner: Flipped {
+        override func viewDidMoveToWindow() {
+            wantsLayer = true
+            let ring = CAShapeLayer()
+            ring.frame = CGRect(x: 0, y: 0, width: 16, height: 16)
+            ring.path = CGPath(ellipseIn: ring.bounds.insetBy(dx: 1.5, dy: 1.5), transform: nil)
+            (ring.fillColor, ring.lineWidth, ring.strokeEnd) = (nil, 2.5, 0.7)
+            effectiveAppearance.performAsCurrentDrawingAppearance { ring.strokeColor = Sakura.pink.cgColor }
+            layer?.sublayers = [ring]
+            guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+            let turn = CABasicAnimation(keyPath: "transform.rotation")
+            (turn.toValue, turn.duration, turn.repeatCount) = (CGFloat.pi * 2, 0.7, .infinity)
+            ring.add(turn, forKey: nil)
         }
     }
 }
 
-/// Rings, numbers, the box being drawn and the word being read, on top of other apps.
+/// The word being read and the piece it belongs to, marked on top of the other app.
 final class Marks: NSView {
-    enum Kind: String { case ring, numbers, box, word }
-
     static let shared = Marks(frame: .zero)
-    private(set) var kind: Kind?
-    private lazy var panel: Floating = {
-        let panel = Floating()
-        panel.contentView = self
-        return panel
-    }()
-    private var origin = CGPoint.zero, places: [CGRect] = []
-    private var picked: (Int?) -> Void = { _ in }, drawn: (CGRect?) -> Void = { _ in }
-    private var start: CGPoint?
-
+    private lazy var panel = Floating(self)
+    private var screen: NSScreen?
+    private let word = CALayer(), piece = CALayer()
+    private(set) var isShowing = false
     override var isFlipped: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    private func begin(_ new: Kind, near place: CGRect?) {
-        if new != kind { clear() }
-        kind = new
-        wantsLayer = true
-        layer?.isGeometryFlipped = true
-        let point = place.map { Eyes.flip($0) }.map { CGPoint(x: $0.midX, y: $0.midY) } ?? NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.screens[0]
-        origin = Eyes.flip(screen.frame).origin
-        panel.setFrame(screen.frame, display: false)
-        panel.ignoresMouseEvents = App.unseen || !(new == .numbers || new == .box)
-        panel.orderFrontRegardless()
+    /// Draws the word, and the boxes when they are new.
+    func show(word box: CGRect, in boxes: [CGRect]?) {
+        let middle = Eyes.flip(box), screen = Floating.screen(at: CGPoint(x: middle.midX, y: middle.midY))
+        if layer == nil {
+            wantsLayer = true
+            layer?.isGeometryFlipped = true
+            layer?.sublayers = [piece, word]
+        }
+        if self.screen != screen {
+            self.screen = screen
+            panel.setFrame(screen.frame, display: false)
+        }
+        let origin = Eyes.flip(screen.frame).origin
+        func place(_ box: CGRect, _ x: CGFloat, _ y: CGFloat) -> CGRect { box.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -x, dy: -y) }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(isShowing ? 0.09 : 0)
+        word.frame = place(box, 3, 2)
+        word.cornerRadius = 5
+        CATransaction.setDisableActions(true)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            word.backgroundColor = Sakura.pink.withAlphaComponent(0.3).cgColor
+            if let boxes {
+                piece.sublayers = boxes.map {
+                    let layer = CALayer()
+                    (layer.frame, layer.cornerRadius, layer.backgroundColor) = (place($0, 6, 3), 6, Sakura.pink.withAlphaComponent(0.11).cgColor)
+                    return layer
+                }
+            }
+        }
+        CATransaction.commit()
+        if !isShowing { panel.orderFrontRegardless() }
+        isShowing = true
     }
 
     func clear() {
-        guard kind != nil else { return }
-        (kind, start, places) = (nil, nil, [])
-        layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+        guard isShowing else { return }
+        isShowing = false
+        piece.sublayers = nil
         panel.orderOut(nil)
-    }
-
-    private func outline(_ rect: CGRect, by gap: CGFloat = 0) -> CALayer {
-        let ring = CALayer()
-        ring.frame = rect.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -gap, dy: -gap)
-        (ring.cornerRadius, ring.borderWidth) = (8, 2.5)
-        effectiveAppearance.performAsCurrentDrawingAppearance { ring.borderColor = Sakura.pink.cgColor }
-        return ring
-    }
-
-    func ring(_ rect: CGRect) {
-        begin(.ring, near: rect)
-        layer?.sublayers = [outline(rect, by: 8)]
-    }
-
-    func word(_ rect: CGRect) {
-        let fresh = kind != .word
-        begin(.word, near: rect)
-        let layer = self.layer?.sublayers?.first ?? CALayer()
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(fresh ? 0 : 0.09)
-        layer.frame = rect.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -3, dy: -2)
-        layer.cornerRadius = 5
-        effectiveAppearance.performAsCurrentDrawingAppearance { layer.backgroundColor = Sakura.pink.withAlphaComponent(0.28).cgColor }
-        CATransaction.commit()
-        if layer.superlayer == nil { self.layer?.addSublayer(layer) }
-    }
-
-    func numbers(_ rects: [CGRect], picked: @escaping (Int?) -> Void) {
-        begin(.numbers, near: rects.first)
-        (places, self.picked) = (rects, picked)
-        layer?.sublayers = rects.enumerated().flatMap { i, rect -> [CALayer] in
-            let ring = outline(rect, by: 6), badge = CALayer(), text = CATextLayer()
-            ring.borderWidth = 1.5
-            badge.frame = CGRect(x: max(4, ring.frame.minX - 16), y: ring.frame.minY - 6, width: 30, height: 30)
-            (badge.cornerRadius, badge.borderWidth) = (15, 1.5)
-            (text.string, text.fontSize, text.alignmentMode, text.contentsScale) = ("\(i + 1)", 15, .center, panel.backingScaleFactor)
-            text.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-            text.frame = CGRect(x: 0, y: 5, width: 30, height: 20)
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                (badge.backgroundColor, badge.borderColor, text.foregroundColor) = (Sakura.back.cgColor, Sakura.pink.cgColor, Sakura.ink.cgColor)
-            }
-            badge.addSublayer(text)
-            return [ring, badge]
-        }
-    }
-
-    func box(drawn: @escaping (CGRect?) -> Void) {
-        begin(.box, near: nil)
-        self.drawn = drawn
-        // Fully clear windows let clicks through.
-        let veil = CALayer()
-        veil.frame = bounds
-        veil.backgroundColor = NSColor.black.withAlphaComponent(0.06).cgColor
-        layer?.sublayers = [veil]
-    }
-
-    private func place(_ event: NSEvent) -> CGPoint {
-        let point = convert(event.locationInWindow, from: nil)
-        return CGPoint(x: point.x + origin.x, y: point.y + origin.y)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        let point = place(event)
-        switch kind {
-        case .numbers: picked(places.firstIndex { $0.insetBy(dx: -24, dy: -10).contains(point) })
-        case .box: start = point
-        default: break
-        }
-    }
-
-    private func rect(to event: NSEvent) -> CGRect? {
-        guard kind == .box, let start else { return nil }
-        let end = place(event)
-        return CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let rect = rect(to: event), let veil = layer?.sublayers?.first else { return }
-        layer?.sublayers = [veil, outline(rect)]
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard let rect = rect(to: event) else { return }
-        clear()
-        drawn(rect.width > 8 && rect.height > 8 ? rect : nil)
     }
 
     /// A picture of what is marked, for the command line.
@@ -223,5 +262,53 @@ final class Marks: NSView {
             NSGraphicsContext.current.map { self.layer?.render(in: $0.cgContext) }
             return true
         }
+    }
+}
+
+/// Covers the screen while the key is held, so that a box can be drawn.
+final class Veil: NSView {
+    static let shared = Veil(frame: .zero)
+    private lazy var panel = Floating(self)
+    private var done: (CGRect?) -> Void = { _ in }
+    private var start: CGPoint?, box = CGRect.zero
+    var isDrawing: Bool { start != nil }
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func show(done: @escaping (CGRect?) -> Void) {
+        (self.done, start, box) = (done, nil, .zero)
+        panel.setFrame(Floating.screen(at: NSEvent.mouseLocation).frame, display: true)
+        panel.level = .floating
+        panel.ignoresMouseEvents = false
+        panel.orderFrontRegardless()
+    }
+
+    func hide() {
+        guard panel.isVisible else { return }
+        start = nil
+        panel.orderOut(nil)
+    }
+
+    override func mouseDown(with event: NSEvent) { start = convert(event.locationInWindow, from: nil) }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start else { return }
+        let end = convert(event.locationInWindow, from: nil)
+        box = CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let origin = Eyes.flip(panel.frame).origin, drawn = box.width > 8 && box.height > 8 ? box.offsetBy(dx: origin.x, dy: origin.y) : nil
+        (start, box) = (nil, .zero)
+        if drawn != nil { hide() }
+        done(drawn)
+    }
+
+    override func draw(_ dirty: NSRect) {
+        // Fully clear windows let clicks through.
+        bounds.fill(NSColor.black.withAlphaComponent(0.02))
+        if isDrawing { box.outline(Sakura.pink, round: 6, thick: 2.5) }
     }
 }

@@ -18,7 +18,7 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
     ("read", &["text"], "Read a text aloud; - takes it from standard input"),
     ("read-selection", &["pid"], "Read what is selected in the front app, or in the app with this process number"),
     ("read-clipboard", &[], "Read what was copied"),
-    ("read-point", &["x", "y", "size"], "Read what is at a place on the screen: a sentence, paragraph, section or page"),
+    ("read-point", &["x", "y", "size", "pid"], "Read what is at a place on the screen: a sentence, paragraph, section or page"),
     ("read-area", &["x", "y", "width", "height"], "Read the text in a part of the screen, pictures included"),
     ("less", &[], "Read less: a word, a sentence, a paragraph, a section or the page"),
     ("more", &[], "Read more, going on from the same word"),
@@ -33,11 +33,11 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
     ("set", &["name", "value"], "Change settings, for example: set speed=1.5 begin=page"),
     ("say-as", &["word", "say"], "Teach a word"),
     ("forget", &["word"], "Forget a taught word"),
-    ("key", &["what"], "Act as the reading key: down, up or tap"),
+    ("key", &["what", "pid"], "Act as the reading key: down, up or tap"),
     ("show", &["window", "step"], "Open welcome or settings"),
     ("close", &[], "Close the open window"),
     ("press", &["name"], "Press a button or choice in the open window or the reading bar by its name"),
-    ("screenshot", &["path", "window"], "Save a picture of the open window, the bar or the marks"),
+    ("screenshot", &["path", "window", "look"], "Save a picture of the open window, the bar or the marks, light or dark"),
     ("drive", &["on"], "Start or stop cua-driver, for clicking in other apps"),
     ("wait", &["for", "seconds"], "Wait until it is idle, reading or paused"),
     ("quit", &[], "Quit"),
@@ -53,8 +53,8 @@ pub type Changed = Arc<dyn Fn() + Send + Sync>;
 /// What is being read, or was read last, and the page it is part of.
 struct Scope {
     id: u64,
-    /// What the reading was started with; the same selection again means pause.
-    asked: String,
+    /// The selection the reading was started with; the same one again means pause.
+    asked: Option<String>,
     page: Page,
     /// Whether `page` is all there is, or only the piece known so far.
     whole: bool,
@@ -63,7 +63,7 @@ struct Scope {
     start: usize,
     /// `None` is the chosen piece itself.
     size: Option<Size>,
-    /// Begun by pointing, so there is no chosen piece to go back to.
+    /// There is no chosen piece to go back to: the user pointed, or chose exactly one of the sizes.
     pointed: bool,
 }
 
@@ -74,7 +74,7 @@ impl Scope {
         let page = Page::new(text, &places(&request["heads"]));
         let at = byte_at(text, request["at"].as_u64().unwrap_or(0) as usize);
         let own = size.map_or(0..text.len(), |size| page.cut(at, size.min(Size::Paragraph)));
-        let mut scope = Scope { id: 0, asked: text.into(), whole: request["whole"] == true, start: own.start, own, size, pointed: size.is_some(), page };
+        let mut scope = Scope { id: 0, asked: size.is_none().then(|| text.into()), whole: request["whole"] == true, start: own.start, own, size, pointed: size.is_some(), page };
         scope.settle();
         Ok(scope)
     }
@@ -92,7 +92,7 @@ impl Scope {
         match (self.pointed, self.whole) {
             (true, _) => all.into_iter().map(Some).collect(),
             (_, false) => vec![],
-            _ if self.own.len() == self.page.cut(0, Size::Page).len() => vec![],
+            _ if self.own.len() == self.page.text.len() => vec![],
             _ => [None].into_iter().chain(all.into_iter().filter(|s| *s >= Size::Paragraph).map(Some)).collect(),
         }
     }
@@ -179,13 +179,14 @@ impl Core {
             return Ok(json!({ "late": true }));
         }
         let mut now = self.scope();
-        let same = now.as_ref().is_some_and(|now| request["text"] == now.asked && !now.pointed);
+        let same = now.as_ref().is_some_and(|now| now.asked.is_some() && now.asked.as_deref() == request["text"].as_str());
         if request["tap"] == true && same && self.is_busy() {
             self.reader.toggle();
             return Ok(Value::Null);
         }
         let mut scope = Scope::new(request)?;
-        self.reader.read(scope.passage(scope.start), scope.start16())?;
+        let waited = Duration::from_secs_f64(request["waited"].as_f64().unwrap_or(0.0).clamp(0.0, 60.0));
+        self.reader.read_since(Instant::now() - waited, scope.passage(scope.start), scope.start16())?;
         scope.id = now.as_ref().map_or(1, |now| now.id + 1);
         let id = scope.id;
         *now = Some(scope);
@@ -205,6 +206,12 @@ impl Core {
         let end = |at: usize| byte_at(text, found[length16(&old[..at]).max(1) - 1] + 1);
         (scope.own, scope.start) = (start(scope.own.start)..end(scope.own.end), start(scope.start));
         (scope.page, scope.whole) = (Page::new(text, &places(&request["heads"])), true);
+        let chosen = text[scope.own.clone()].trim();
+        if scope.size.is_none()
+            && let Some(size) = scope.page.sizes().into_iter().find(|size| &text[scope.page.cut(scope.start, *size)] == chosen)
+        {
+            (scope.size, scope.pointed) = (Some(size), true);
+        }
         scope.settle();
         let passage = scope.passage(scope.start);
         // A short heading can be over before the rest of its page is known.
@@ -262,12 +269,14 @@ impl Core {
         });
         let scope = self.scope();
         let sizes = scope.as_ref().map(Scope::sizes).unwrap_or_default();
+        // What was read last can still be read again.
+        let piece = now.passage.or_else(|| scope.as_ref().map(|s| s.passage(s.start)));
         json!({
             "ok": true,
             "status": now.status,
-            "text": now.passage.as_ref().map(Passage::as_str),
+            "text": piece.as_ref().map(Passage::as_str),
             // Where that text starts in its page; words are counted in the page too.
-            "from": now.passage.as_ref().map(Passage::start16),
+            "from": piece.as_ref().map(Passage::start16),
             "word": said,
             "size": scope.as_ref().filter(|_| !sizes.is_empty()).map(|s| size_name(s.size)),
             "sizes": sizes.into_iter().map(size_name).collect::<Vec<_>>(),
@@ -345,7 +354,10 @@ impl Core {
                 done
             }
             "sample" => {
-                self.read(&json!({ "text": SAMPLE, "tap": true }))
+                // Nothing to go back to afterwards.
+                *self.scope() = None;
+                self.reader.read(Passage::all(SAMPLE), 0)?;
+                done
             }
             "faster" | "slower" => {
                 let by = if name == "faster" { 0.05 } else { -0.05 };
@@ -548,6 +560,14 @@ mod tests {
         core.run(&json!({"do": "size", "name": "selection"}));
         assert_eq!(scope_of(&core).2, "warm. The");
         assert_eq!(core.run(&json!({"do": "size", "name": "word"}))["ok"], false);
+    }
+
+    #[test]
+    fn a_selection_that_is_a_whole_paragraph_is_called_one() {
+        let (core, _) = core("exact");
+        let reading = core.run(&json!({"do": "read", "text": "It was warm. The trees bloomed.\n"}))["reading"].clone();
+        core.run(&json!({"do": "around", "reading": reading, "text": PAGE, "heads": [0, 41]}));
+        assert_eq!(scope_of(&core), (json!(["word", "sentence", "paragraph", "section", "page"]), json!("paragraph"), "It was warm. The trees bloomed.".into()));
     }
 
     #[test]

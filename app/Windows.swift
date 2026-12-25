@@ -7,27 +7,32 @@ final class Windows: NSObject, NSWindowDelegate {
     private(set) var window: NSWindow?
     private(set) var name: String?
     private(set) var step = 0
+    /// The setting whose control is shown under the sentence.
+    private var part = "key"
     /// The sentence to try the key on, while it is shown.
     private(set) weak var practice: NSTextView?
+    private weak var sentence: Sentence?
     private var film: Film?
     private var built = ""
-    private var adding = false
+    /// A word that is being taught, and the one that was removed last.
+    private var teaching: Core.Word?, gone: Core.Word?
 
     private var settings: Core.Settings { Core.state.settings }
+    private static let steps = 3
 
     func open(_ name: String, step: Int = 0) {
         if self.name != name { close() }
-        self.step = min(4, max(0, step))
+        self.step = min(Self.steps - 1, max(0, step))
         self.name = name
         if window == nil {
             let screen = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame.size
             let size = name == "welcome"
                 ? CGSize(width: min(1400, max(900, screen.width * 0.76)), height: min(900, max(600, screen.height * 0.78)))
-                : CGSize(width: 580, height: min(690, screen.height * 0.9))
+                : CGSize(width: 660, height: 540)
             let window = Window(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             window.title = name == "welcome" ? "Welcome to InfoTransfer" : "InfoTransfer Settings"
             (window.titleVisibility, window.titlebarAppearsTransparent, window.isReleasedWhenClosed) = (.hidden, true, false)
-            window.isMovableByWindowBackground = true
+            (window.titlebarSeparatorStyle, window.isMovableByWindowBackground) = (.none, true)
             window.backgroundColor = Sakura.back
             window.delegate = self
             let content = Flipped(frame: CGRect(origin: .zero, size: size))
@@ -50,68 +55,185 @@ final class Windows: NSObject, NSWindowDelegate {
 
     func close() { window?.close() }
 
+    /// Opens the settings on a word that Heart should say differently.
+    func teach(_ word: String) {
+        Core.run("stop")
+        teaching = settings.ownWords.contains { $0.word == word } ? nil : Core.Word(word: word, say: "")
+        part = "words"
+        open("settings")
+        let fields = window?.contentView?.everything.compactMap { $0 as? Field } ?? []
+        window?.makeFirstResponder(teaching == nil ? fields.last { $0.word == word } : fields.last)
+    }
+
     func windowWillClose(_ notification: Notification) {
         if name == "welcome", !settings.welcomed { Core.run("set", ["welcomed": true]) }
         window?.makeFirstResponder(nil)
         window?.contentView = nil
-        (window, name, film, built, adding) = (nil, nil, nil, "", false)
+        (window, name, film, built, teaching, gone, part) = (nil, nil, nil, "", nil, nil, "key")
         after(1) { App.tidy() }
     }
 
     /// Draws again after a change; builds again only when there is something else to show.
     func refresh() {
         guard let window else { return }
-        built == shape ? window.contentView?.redraw() : build()
+        guard built == shape else { return build() }
+        sentence?.show(name == "welcome" ? main : main + more, open: part)
+        window.contentView?.redraw()
     }
 
     /// Says which controls the window has now.
     private var shape: String {
-        name == "welcome" ? "\(step) \(Eyes.allowed) \(settings.key) \(playing)" : "\(settings.ownWords) \(Eyes.allowed) \(adding) \(playing)"
+        "\(name ?? "") \(step) \(part) \(Eyes.allowed) \(Core.state.busy) \(settings.ownWords) \(String(describing: teaching)) \(gone?.word ?? "")" + (name == "welcome" ? settings.key : "")
     }
-
-    private var playing: Bool { Core.state.busy }
-    private var sample: Button { Button(playing ? "Stop the sample" : "Hear a sample", .link) { [self] in Core.run(playing ? "stop" : "sample") } }
 
     private func build() {
         guard let content = window?.contentView as? Flipped else { return }
         built = shape
-        let focused = (window?.firstResponder as? Press)?.name
+        let focused = window?.firstResponder as? Press, editing = window?.firstResponder is NSText
+        guard !editing || name != "settings" || !content.everything.contains(where: { ($0 as? Field)?.currentEditor() != nil }) else { return later() }
+        content.subviews.filter { $0 !== film }.forEach { $0.removeFromSuperview() }
         name == "welcome" ? welcome(content) : preferences(content)
         content.redraw()
-        if let focused, let view = content.find(focused) { window?.makeFirstResponder(view) }
+        if let focused, let view = content.find(focused.name) { window?.makeFirstResponder(view) }
     }
 
-    private func choice(_ name: String, _ look: Choice.Look, _ setting: String, _ value: String) -> Choice {
-        let now = { setting == "key" ? Core.state.settings.key : Core.state.settings.mode }
-        return Choice(name, look, isOn: { now() == value }) { [self] in
-            Core.run("set", [setting: value])
-            if setting == "mode", self.name == "welcome" { film?.scene = .named(value) }
+    /// Someone is typing in a field; building now would take it away.
+    private func later() { built = "" }
+
+    // MARK: The sentence
+
+    private var main: [Sentence.Piece] {
+        let wait = String(format: "%.1f", settings.silence)
+        return [.plain("When I tap "), .word(settings.key == "fn" ? "Fn" : "right Option", part: "key", name: "Reading key"),
+                .plain(", read the "), .word(settings.begin, part: "begin", name: "How much to read"),
+                .plain(" I point at, at "), .word(speedText(settings.speed), part: "speed", name: "Reading speed"),
+                .plain(" speed, and wait "), .word(wait == "1.0" ? "1 second" : "\(wait) seconds", part: "silence", name: "Wait"),
+                .plain(" between paragraphs.")]
+    }
+
+    private var more: [Sentence.Piece] {
+        let count = settings.ownWords.count
+        return [.plain(" Make the sound "), .word(settings.softer ? "softer" : "as it is", part: "softer", name: "Sound"),
+                .plain(". Say "), .word("\(count) word\(count == 1 ? "" : "s")", part: "words", name: "My words"),
+                .plain(" my way. "), .word(opensAtLogin ? "Open" : "Don’t open", part: "login", name: "At login"),
+                .plain(" when I log in. InfoTransfer "), .word(Eyes.allowed ? "can" : "cannot", part: "access", name: "Permission"),
+                .plain(" see text in other apps.")]
+    }
+
+    private var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }
+
+    private func say(_ pieces: [Sentence.Piece], _ size: CGFloat, _ width: CGFloat) -> Sentence {
+        let view = Sentence(size, width: width) { [self] in
+            part = $0
+            build()
         }
+        view.show(pieces, open: part)
+        sentence = view
+        return view
     }
 
-    private func sliders(_ panel: Panel) {
-        panel.slider(Slider("Speed", 0.75...2, notch: 0.05, value: { Core.state.settings.speed }, show: speedText) { Core.run("set", ["speed": $0]) })
-        panel.slider(Slider("Silence between paragraphs", 0...2, notch: 0.1, value: { Core.state.settings.silence }, show: { String(format: "%.1f s", $0) }) { Core.run("set", ["silence": $0]) })
+    /// The control for the pink word that is open.
+    private func control(_ width: CGFloat) -> Panel {
+        let panel = Panel(width: width)
+        func choices(_ title: String, _ setting: String, _ now: @escaping () -> String, _ all: [(String, String)]) {
+            let row = Segments(all.map { value, name in
+                Choice(name, .segment, isOn: { now() == value }) { [self] in
+                    Core.run("set", [setting: value])
+                    film?.play(2)
+                }
+            })
+            panel.row(title, row, row.frame.size)
+        }
+        func sample() {
+            let playing = Core.state.busy
+            panel.row(Button(playing ? "Stop the sample" : "Hear a sample", .link) { Core.run(playing ? "stop" : "sample") })
+        }
+        switch part {
+        case "begin":
+            choices("Start with", "begin", { Core.state.settings.begin }, [("sentence", "Sentence"), ("paragraph", "Paragraph"), ("section", "Section"), ("page", "Page")])
+        case "speed":
+            panel.slider(Slider("Speed", 0.75...2, notch: 0.05, value: { Core.state.settings.speed }, show: speedText) { Core.run("set", ["speed": $0]) })
+            sample()
+        case "silence":
+            panel.slider(Slider("Silence between paragraphs", 0...2, notch: 0.1, value: { Core.state.settings.silence }, show: { String(format: "%.1f s", $0) }) { Core.run("set", ["silence": $0]) })
+            sample()
+        case "softer":
+            panel.row("Softer sound", Switch("Softer sound", isOn: { Core.state.settings.softer }) { Core.run("set", ["softer": !Core.state.settings.softer]) }, Self.switchSize)
+            sample()
+        case "words":
+            for word in settings.ownWords { row(panel, word) }
+            if let teaching { row(panel, teaching) }
+            if settings.ownWords.isEmpty, teaching == nil { panel.row("Add a word that Heart gets wrong.", soft: true) }
+            let add = Button("Add a word", .link) { [self] in
+                (teaching, gone) = (Core.Word(word: "", say: ""), nil)
+                build()
+                window?.makeFirstResponder(window?.contentView?.everything.compactMap { $0 as? Field }.suffix(2).first)
+            }
+            let back = gone.map { word in
+                Button("Put \(word.word) back", .link) { [self] in
+                    gone = nil
+                    Core.run("say-as", ["word": word.word, "say": word.say])
+                }
+            }
+            panel.row(add, back)
+        case "login":
+            panel.row("Open when I log in", Switch("Open when I log in", isOn: { SMAppService.mainApp.status == .enabled }) { [self] in
+                let app = SMAppService.mainApp
+                do { try opensAtLogin ? app.unregister() : app.register() } catch {
+                    Core.run("tell", ["text": "macOS did not allow this change. Look under Login Items in System Settings."])
+                }
+                refresh()
+            }, Self.switchSize)
+        case "access":
+            let button = Button(Eyes.allowed ? "Allowed" : "Open the list", .second) { Eyes.ask() }
+            panel.row("Selected text in other apps", button, CGSize(width: button.room, height: 34))
+            let screen = Button(Sight.allowed ? "Allowed" : "Open the screen list", .second) { Sight.ask() }
+            panel.row("Text in pictures", screen, CGSize(width: screen.room, height: 34))
+        default:
+            choices("Key", "key", { Core.state.settings.key }, [("option", "Right ⌥"), ("fn", "Fn")])
+        }
+        return panel
+    }
+
+    private static let switchSize = CGSize(width: 42, height: 25)
+
+    private func row(_ panel: Panel, _ word: Core.Word) {
+        var now = word
+        let save = { [self] in
+            guard now != word, !now.word.isEmpty, !now.say.isEmpty else { return }
+            if word == teaching { teaching = nil } else if now.word != word.word { Core.run("forget", ["word": word.word]) }
+            Core.run("say-as", ["word": now.word, "say": now.say])
+        }
+        panel.word(Field("Written", word.word, of: word.word) { now.word = $0; save() }, Field("Said as", word.say, of: word.word) { now.say = $0; save() },
+                   Button("Remove", .plain) { [self] in
+                       if word == teaching {
+                           teaching = nil
+                           build()
+                       } else {
+                           gone = word
+                           Core.run("forget", ["word": word.word])
+                       }
+                   })
     }
 
     // MARK: Welcome
 
     private func go(to step: Int) {
-        guard step < 5 else { return close() }
-        self.step = step
+        guard step < Self.steps else { return close() }
+        (self.step, part) = (step, "key")
+        if Core.state.busy { Core.run("stop") }
         build()
     }
 
     private func welcome(_ content: Flipped) {
         let size = content.bounds.size, stage = (size.width * 0.51).rounded(), wide = size.width - stage - 96, x = stage + 48
-        let fn = settings.key == "fn"
-        content.subviews.filter { $0 !== film }.forEach { $0.removeFromSuperview() }
+        let key = settings.key == "fn" ? "Fn" : "right Option"
 
-        let scene = ["select", "key", settings.mode, "pace", "menu"][step]
+        let scene = step == 1 ? ["key", "begin"].first { $0 == part } ?? "pace" : "grow"
         if let film {
             if film.accessibilityIdentifier() != scene { film.scene = .named(scene) }
         } else {
-            let film = Film(.named(scene), petals: true) { [weak self] in Sakura.stages[self?.step ?? 0] }
+            let film = Film(.named(scene)) { [weak self] in Sakura.stages[self?.step ?? 0] }
             content.put(film, 0, 0, stage, size.height)
             self.film = film
         }
@@ -128,11 +250,9 @@ final class Windows: NSObject, NSWindowDelegate {
         }
 
         let (title, lead) = [
-            ("Hear any text on your Mac", "Select it, tap one key, and Heart reads it aloud. Nothing you read leaves this Mac."),
-            ("Pick your key", "One tap reads. Another tap pauses. Esc stops."),
-            ("When nothing is selected", "Selected text comes first. Without it, the key can:"),
-            ("Set a comfortable pace", "The picture and the voice both follow."),
-            ("Try it here", "Select this sentence and tap \(fn ? "Fn" : "right Option")."),
+            ("Tap one key to listen", "Heart starts at once with the words you selected, or the text you point at. Nothing leaves this Mac."),
+            ("Finish this sentence", "Change any pink word. You can come back to this at any time."),
+            ("Try it here", "Point at this sentence and tap \(key). Then hold the key and press ← for one word."),
         ][step]
         words(title, 32, .semibold, Sakura.ink, gap: 12)
         words(lead, 17, .regular, Sakura.soft, gap: 24)
@@ -151,16 +271,10 @@ final class Windows: NSObject, NSWindowDelegate {
             }
             add(panel, tall + (Eyes.allowed ? 60 : 112))
         case 1:
-            add(choice("Right Option ⌥", .card(detail: "Beside the space bar"), "key", "option"), 68, gap: 10)
-            add(choice("Fn", .card(detail: "Bottom left corner of the keyboard"), "key", "fn"), 68)
-        case 2:
-            for mode in Self.modes { add(choice(mode.long, .card(detail: mode.detail), "mode", mode.value), 68, gap: 10) }
-        case 3:
-            let panel = Panel(width: wide)
-            sliders(panel)
-            add(panel, panel.height, gap: 10)
-            let button = sample
-            content.put(button, x, y, button.room, 32)
+            let view = say(main, 25, wide)
+            add(view, view.frame.height, gap: 18)
+            let panel = control(wide)
+            add(panel, panel.height)
         default:
             let panel = Panel(width: wide), text = NSTextView(frame: CGRect(x: 0, y: 0, width: wide - 36, height: 10))
             text.string = "The first warm week of spring brings the cherry trees into flower, all at once."
@@ -172,18 +286,18 @@ final class Windows: NSObject, NSWindowDelegate {
             panel.put(text, 18, 16, wide - 36, text.frame.height)
             practice = text
             add(panel, text.frame.height + 32, gap: 18)
-            words("InfoTransfer lives in the menu bar. Look there for settings, or to read what you have copied.", 15, .regular, Sakura.soft, gap: 0)
+            words("InfoTransfer stays in the menu bar. Click it there to change anything.", 15, .regular, Sakura.soft, gap: 0)
         }
 
         let foot = size.height - 32 - 42
-        let next = Button(step < 4 ? "Continue" : "Done", .go) { [self] in go(to: step + 1) }
+        let next = Button(step < Self.steps - 1 ? "Continue" : "Done", .go) { [self] in go(to: step + 1) }
         content.put(next, x + wide - next.room, foot, next.room, 42)
         if step > 0 {
             let back = Button("Back", .plain) { [self] in go(to: step - 1) }
             content.put(back, x + wide - next.room - back.room - 4, foot, back.room, 42)
         }
         var dot = x - 4
-        for i in 0..<5 {
+        for i in 0..<Self.steps {
             let wide: CGFloat = i == step ? 30 : 16
             content.put(Dot("Step \(i + 1)", isOn: i == step) { [self] in go(to: i) }, dot, foot + 9, wide, 24)
             dot += wide + 2
@@ -192,108 +306,28 @@ final class Windows: NSObject, NSWindowDelegate {
 
     // MARK: Settings
 
-    private static let modes = [
-        (value: "point", long: "Read what you point at", detail: "The paragraph under the pointer", short: "Point at it"),
-        (value: "pick", long: "Number the sections", detail: "Press a number to hear that one", short: "Number sections"),
-        (value: "area", long: "Let you draw a box", detail: "Works on pictures and scans too", short: "Draw a box"),
-    ]
-
     private func preferences(_ content: Flipped) {
-        let old = content.subviews.first as? NSScrollView, scroll = old ?? NSScrollView(frame: content.bounds)
-        let place = scroll.contentView.bounds.origin
-        let page = Flipped(), wide = content.bounds.width - 64
-        (scroll.drawsBackground, scroll.hasVerticalScroller, scroll.automaticallyAdjustsContentInsets) = (false, true, false)
-        var y: CGFloat = 52
-        func section(_ title: String) {
-            page.put(label(title, 14, .semibold, Sakura.soft), 30, y, wide, 18)
-            y += 26
-        }
-        func add(_ panel: Panel) {
-            page.put(panel, 32, y, wide, panel.height)
-            y += panel.height + 22
-        }
+        let size = content.bounds.size, wide = size.width - 88, foot = size.height - 22 - 36
+        let view = say(main + more, 23, wide)
+        content.put(view, 44, 50, wide, view.frame.height)
 
-        if !Eyes.allowed {
-            let panel = Panel(width: wide), button = Button("Open the list", .second) { Eyes.ask() }
-            panel.row("InfoTransfer can't see selected text yet", button, CGSize(width: button.room, height: 34))
-            add(panel)
+        // A long list of words scrolls; everything else fits.
+        let panel = control(wide), top = 50 + view.frame.height + 18, tall = min(panel.height, foot - 14 - top)
+        panel.frame.size.height = panel.height
+        if tall < panel.height {
+            let scroll = NSScrollView()
+            (scroll.drawsBackground, scroll.hasVerticalScroller, scroll.documentView) = (false, true, panel)
+            content.put(scroll, 44, top, wide, tall)
+            panel.scroll(CGPoint(x: 0, y: panel.height))
+        } else {
+            content.put(panel, 44, top, wide, tall)
         }
 
-        section("Reading key")
-        let keys = Segments([choice("Right ⌥", .segment, "key", "option"), choice("Fn", .segment, "key", "fn")])
-        let key = Panel(width: wide)
-        key.row("Key", keys, keys.frame.size)
-        add(key)
-
-        section("When nothing is selected")
-        let each = (wide - 20) / 3
-        for (i, mode) in Self.modes.enumerated() {
-            let film = Film(.named(mode.value), petals: false) { Sakura.stages[0] }
-            page.put(choice(mode.short, .picture(film), "mode", mode.value), 32 + CGFloat(i) * (each + 10), y, each, 162)
-        }
-        y += 172
-        let carry = Panel(width: wide)
-        carry.row("Carry on to the end of the page", flip("Carry on to the end of the page", "carry_on") { Core.state.settings.carryOn }, Self.switchSize)
-        add(carry)
-
-        section("Voice")
-        let voice = Panel(width: wide)
-        sliders(voice)
-        voice.row("Softer sound", flip("Softer sound", "softer") { Core.state.settings.softer }, Self.switchSize)
-        voice.row(sample)
-        add(voice)
-
-        section("Say it my way")
-        let words = Panel(width: wide)
-        for word in settings.ownWords { row(words, word) }
-        if adding { row(words, Core.Word(word: "", say: "")) }
-        if settings.ownWords.isEmpty, !adding { words.row("Add a word that Heart gets wrong.", soft: true) }
-        words.row(Button("Add a word", .link) { [self] in
-            adding = true
-            build()
-            if let field = (window?.contentView?.everything.compactMap { $0 as? Field })?.suffix(2).first { window?.makeFirstResponder(field) }
-        })
-        add(words)
-
-        section("This Mac")
-        let mac = Panel(width: wide), access = Button(Eyes.allowed ? "Allowed" : "Not allowed", .second) { Eyes.ask() }
-        mac.row("Open when I log in", Switch("Open when I log in", isOn: { SMAppService.mainApp.status == .enabled }) { [self] in
-            let app = SMAppService.mainApp
-            do { try app.status == .enabled ? app.unregister() : app.register() } catch {
-                Core.run("tell", ["text": "macOS did not allow this change. Look under Login Items in System Settings."])
-            }
-            window?.contentView?.redraw()
-        }, Self.switchSize)
-        mac.row("Selected text and screen", access, CGSize(width: access.room, height: 34))
-        mac.row(Button("Show the welcome again", .link) { [self] in open("welcome") })
-        add(mac)
-
-        page.frame = CGRect(x: 0, y: 0, width: content.bounds.width, height: y + 6)
-        scroll.documentView = page
-        if old == nil { content.addSubview(scroll) }
-        page.scroll(place)
-    }
-
-    private static let switchSize = CGSize(width: 42, height: 25)
-
-    private func flip(_ name: String, _ setting: String, isOn: @escaping () -> Bool) -> Switch {
-        Switch(name, isOn: isOn) { Core.run("set", [setting: !isOn()]) }
-    }
-
-    private func row(_ panel: Panel, _ word: Core.Word) {
-        var now = word
-        let save = { [self] in
-            guard now != word else { return }
-            if !word.word.isEmpty, now.word != word.word { Core.run("forget", ["word": word.word]) }
-            if !now.word.isEmpty, !now.say.isEmpty {
-                adding = adding && !word.word.isEmpty
-                Core.run("say-as", ["word": now.word, "say": now.say])
-            }
-        }
-        panel.word(Field("Written", word.word) { now.word = $0; save() }, Field("Said as", word.say) { now.say = $0; save() },
-                   Button("Remove", .plain) { [self] in
-                       if word.word.isEmpty { adding = false; build() } else { Core.run("forget", ["word": word.word]) }
-                   })
+        let copied = Button("Read what I copied", .link) { Hands.clipboard() }
+        content.put(copied, 44, foot, copied.room, 36)
+        let quit = Button("Quit", .plain) { NSApp.terminate(nil) }, first = Button("First launch", .plain) { [self] in open("welcome") }
+        content.put(quit, size.width - 32 - quit.room, foot, quit.room, 36)
+        content.put(first, size.width - 32 - quit.room - first.room, foot, first.room, 36)
     }
 }
 
@@ -334,24 +368,9 @@ final class Dot: Press {
     }
 }
 
-final class Segments: Flipped {
-    init(_ choices: [Choice]) {
-        super.init(frame: .zero)
-        var x: CGFloat = 3
-        for choice in choices {
-            let wide = choice.name.width(14) + 26
-            put(choice, x, 3, wide, 28)
-            x += wide
-        }
-        frame.size = CGSize(width: x + 3, height: 34)
-    }
-
-    required init?(coder: NSCoder) { nil }
-    override func draw(_ dirty: NSRect) { bounds.fill(Sakura.control, round: 9) }
-}
-
 extension NSView {
     var everything: [NSView] { subviews.flatMap { [$0] + $0.everything } }
     func find(_ name: String) -> Press? { everything.lazy.compactMap { $0 as? Press }.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
+    var controls: [String] { everything.compactMap { ($0 as? Press)?.name } }
     func redraw() { needsDisplay = true; everything.forEach { $0.needsDisplay = true } }
 }

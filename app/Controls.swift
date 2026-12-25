@@ -63,7 +63,7 @@ class Press: Flipped {
         (self.name, self.kind, self.act) = (name, kind, act)
         super.init(frame: .zero)
         focusRingType = .exterior
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         setAccessibilityElement(true)
         setAccessibilityRole(kind)
         setAccessibilityLabel(name)
@@ -141,50 +141,154 @@ final class Button: Press {
     }
 }
 
-/// One of several choices, as a large card, a picture or a small segment.
+/// One of several choices, as a small segment or as a chip on the reading bar.
 final class Choice: Press {
-    enum Look { case card(detail: String), picture(Film), segment }
+    enum Look { case segment, chip }
     private let look: Look
     private let isOn: () -> Bool
-    override var round: CGFloat { if case .segment = look { 7 } else { 12 } }
+    override var round: CGFloat { look == .chip ? 12 : 7 }
 
     init(_ name: String, _ look: Look, isOn: @escaping () -> Bool, act: @escaping () -> Void) {
         (self.look, self.isOn) = (look, isOn)
         super.init(name, .radioButton, act: act)
-        if case .picture(let film) = look { addSubview(film) }
-        if case .card(let detail) = look { setAccessibilityHelp(detail) }
     }
 
     required init?(coder: NSCoder) { nil }
     override func accessibilityValue() -> Any? { isOn() ? 1 : 0 }
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
-
-    override func layout() {
-        super.layout()
-        if case .picture(let film) = look { film.frame = CGRect(x: 2, y: 2, width: bounds.width - 4, height: bounds.height - 38) }
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        super.mouseEntered(with: event)
-        if case .picture(let film) = look { film.play(1) }
-    }
 
     override func draw(_ dirty: NSRect) {
         let on = isOn()
-        switch look {
-        case .segment:
+        if look == .chip {
+            if on || hovered { bounds.fill(on ? Sakura.pink : Sakura.control, round: round) }
+            name.draw(in: bounds, 16, on ? .semibold : .regular, on ? Sakura.goInk : Sakura.ink, .middle)
+        } else {
             if on { bounds.fill(Sakura.pick, round: round); bounds.outline(Sakura.pink, round: round, thick: 1.5) }
             name.draw(in: bounds, 14, .regular, Sakura.ink, .middle)
-        case .card(let detail):
-            bounds.fill(on ? Sakura.pick : Sakura.card, round: round)
-            bounds.outline(on ? Sakura.pink : hovered ? Sakura.edge : Sakura.line, round: round, thick: on ? 2 : 1)
-            name.draw(in: CGRect(x: 16, y: 13, width: bounds.width - 32, height: 22), 16, .semibold, Sakura.ink)
-            detail.draw(in: CGRect(x: 16, y: 36, width: bounds.width - 32, height: 20), 14, .regular, Sakura.soft)
-        case .picture:
-            bounds.fill(Sakura.card, round: round)
-            bounds.outline(on ? Sakura.pink : hovered ? Sakura.edge : Sakura.line, round: round, thick: on ? 2.5 : 1)
-            name.draw(in: CGRect(x: 11, y: bounds.height - 35, width: bounds.width - 20, height: 34), 14, .semibold, Sakura.ink)
         }
+    }
+}
+
+final class Segments: Flipped {
+    init(_ choices: [Choice]) {
+        super.init(frame: .zero)
+        var x: CGFloat = 3
+        for choice in choices {
+            let wide = choice.name.width(14) + 26
+            put(choice, x, 3, wide, 28)
+            x += wide
+        }
+        frame.size = CGSize(width: x + 3, height: 34)
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override func draw(_ dirty: NSRect) { bounds.fill(Sakura.control, round: 9) }
+}
+
+/// A round button with a sign on it.
+final class Round: Press {
+    enum Sign { case play, pause, minus, plus }
+    private let sign: Sign
+    override var round: CGFloat { 19 }
+
+    init(_ name: String, _ sign: Sign, act: @escaping () -> Void) {
+        self.sign = sign
+        super.init(name, act: act)
+        toolTip = name
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirty: NSRect) {
+        if hovered { bounds.fill(held ? Sakura.pick : Sakura.control, round: round) }
+        let (x, y) = (bounds.midX, bounds.midY)
+        switch sign {
+        case .play:
+            let path = NSBezierPath()
+            path.move(to: CGPoint(x: x - 4, y: y - 6.5))
+            path.line(to: CGPoint(x: x - 4, y: y + 6.5))
+            path.line(to: CGPoint(x: x + 7, y: y))
+            Sakura.ink.setFill()
+            path.fill()
+        case .pause: for left in [x - 5.2, x + 1.6] { CGRect(x: left, y: y - 6, width: 3.6, height: 12).fill(Sakura.ink, round: 1) }
+        case .plus: CGRect(x: x - 1, y: y - 6, width: 2, height: 12).fill(Sakura.ink, round: 1); fallthrough
+        case .minus: CGRect(x: x - 6, y: y - 1, width: 12, height: 2).fill(Sakura.ink, round: 1)
+        }
+    }
+}
+
+/// A sentence with words in it that can be changed.
+final class Sentence: Flipped {
+    enum Piece: Equatable {
+        case plain(String)
+        /// What is shown, the setting it stands for, and that setting's name.
+        case word(String, part: String, name: String)
+    }
+
+    private final class Word: Press {
+        override var round: CGFloat { 4 }
+        override func draw(_ dirty: NSRect) {}
+    }
+
+    private let store = NSTextStorage(), layout = NSLayoutManager(), room: NSTextContainer
+    private let size: CGFloat, open: (String) -> Void
+    private var pieces: [Piece] = [], now = "", words: [(range: NSRange, part: String, view: Word)] = []
+
+    init(_ size: CGFloat, width: CGFloat, open: @escaping (String) -> Void) {
+        (self.size, self.open, room) = (size, open, NSTextContainer(size: CGSize(width: width, height: 1000)))
+        super.init(frame: CGRect(x: 0, y: 0, width: width, height: 10))
+        room.lineFragmentPadding = 0
+        layout.addTextContainer(room)
+        store.addLayoutManager(layout)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// Shows other words; the one that is open has a coloured ground.
+    func show(_ new: [Piece], open now: String) {
+        guard new != pieces || now != self.now else { return }
+        (pieces, self.now) = (new, now)
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = size * 1.75
+        style.maximumLineHeight = size * 1.75
+        let plain = NSFont.systemFont(ofSize: size, weight: .medium), font = plain.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? plain
+        let text = NSMutableAttributedString()
+        var old = words
+        words = []
+        for piece in new {
+            switch piece {
+            case .plain(let part): text.append(NSAttributedString(string: part, attributes: [.font: font, .paragraphStyle: style, .foregroundColor: Sakura.ink]))
+            case .word(let part, let setting, let name):
+                let start = text.length
+                // A word that can be pressed stays on one line.
+                text.append(NSAttributedString(string: part.replacingOccurrences(of: " ", with: "\u{a0}"), attributes: [.font: font, .paragraphStyle: style, .foregroundColor: Sakura.pink]))
+                let view = old.first { $0.part == setting }?.view ?? Word(name) { [weak self] in self?.open(setting) }
+                view.setAccessibilityLabel("\(name): \(part)")
+                words.append((NSRange(location: start, length: text.length - start), setting, view))
+                old.removeAll { $0.part == setting }
+            }
+        }
+        old.forEach { $0.view.removeFromSuperview() }
+        store.setAttributedString(text)
+        setAccessibilityLabel(text.string)
+        layout.ensureLayout(for: room)
+        frame.size.height = ceil(layout.usedRect(for: room).height)
+        for word in words {
+            let box = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: word.range, actualCharacterRange: nil), in: room)
+            word.view.frame = CGRect(x: box.minX - 3, y: box.maxY - size * 1.38, width: box.width + 6, height: size * 1.5)
+            if word.view.superview == nil { addSubview(word.view) }
+        }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirty: NSRect) {
+        for word in words {
+            let box = word.view.frame
+            if word.part == now { box.fill(Sakura.pick, round: 4) }
+            CGRect(x: box.minX + 2, y: box.maxY - 2.5, width: box.width - 4, height: 2.5).fill(Sakura.pink, round: 1)
+        }
+        layout.drawGlyphs(forGlyphRange: layout.glyphRange(for: room), at: .zero)
     }
 }
 
@@ -270,9 +374,11 @@ final class Slider: Press {
 /// A line of text that can be changed.
 final class Field: NSTextField, NSTextFieldDelegate {
     private let done: (String) -> Void
+    /// The taught word this field belongs to.
+    let word: String
 
-    init(_ name: String, _ text: String, done: @escaping (String) -> Void) {
-        self.done = done
+    init(_ name: String, _ text: String, of word: String, done: @escaping (String) -> Void) {
+        (self.done, self.word) = (done, word)
         super.init(frame: .zero)
         stringValue = text
         placeholderString = name
@@ -303,11 +409,15 @@ final class Panel: Flipped {
 
     func row(_ text: String, _ control: NSView? = nil, _ size: CGSize = .zero, soft: Bool = false) {
         let y = begin(50)
-        if !text.isEmpty { put(label(text, 15, .regular, soft ? Sakura.soft : Sakura.ink), 14, y + 15, frame.width - size.width - 44, 20) }
-        if let control { put(control, text.isEmpty ? 16 : frame.width - size.width - 16, y + (50 - size.height) / 2, size.width, size.height) }
+        put(label(text, 15, .regular, soft ? Sakura.soft : Sakura.ink), 14, y + 15, frame.width - size.width - 44, 20)
+        if let control { put(control, frame.width - size.width - 16, y + (50 - size.height) / 2, size.width, size.height) }
     }
 
-    func row(_ button: Button) { row("", button, CGSize(width: button.room, height: 32)) }
+    func row(_ button: Button, _ other: Button? = nil) {
+        let y = begin(50)
+        put(button, 16, y + 9, button.room, 32)
+        if let other { put(other, frame.width - other.room - 16, y + 9, other.room, 32) }
+    }
 
     func slider(_ slider: Slider) { put(slider, 0, begin(68), frame.width, 68) }
 

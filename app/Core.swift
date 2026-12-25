@@ -5,12 +5,15 @@ enum Core {
     struct Word: Decodable, Equatable { var word, say: String }
 
     struct Settings: Decodable, Equatable {
-        var key = "option", mode = "point", carryOn = false, speed = 1.25, silence = 0.5, softer = true
+        var key = "option", begin = "paragraph", speed = 1.25, silence = 0.5, softer = true
         var ownWords: [Word] = [], welcomed = false
     }
 
     struct State: Decodable {
-        var status = "idle", text: String?, notice: String?, settings = Settings()
+        var status = "idle", notice: String?, settings = Settings()
+        /// What is being read, and where it starts in its page.
+        var text: String?, from: Int?
+        var reading: Int?, size: String?, sizes: [String] = []
         var voiceInMemory = false
         var busy: Bool { status != "idle" }
     }
@@ -59,4 +62,5 @@ struct Refusal: Error {
     static let screen = Refusal(notice: "InfoTransfer needs your permission to see the screen.")
     static let password = Refusal(notice: "Passwords are never read aloud.")
     static let nothing = Refusal(notice: "There is no text to read here.")
+    static let box = Refusal(notice: "There is no text in that box.")
 }

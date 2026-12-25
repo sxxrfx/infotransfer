@@ -1,4 +1,5 @@
-// The helper that looks at a part of the screen: Sight x y width height
+// The helper that looks at a part of the screen, or at one window there: Sight x y width height [window]
+// Without numbers it only gets ready.
 
 import AppKit
 import ScreenCaptureKit
@@ -6,9 +7,8 @@ import Vision
 
 enum Look {
     static func run(_ numbers: [Double]) async -> Int32 {
-        guard numbers.count == 4 else { return 2 }
-        let area = CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
-        guard let image = try? await picture(of: area) else { return 1 }
+        let ready = numbers.count >= 4, area = ready ? CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]) : .zero
+        guard let image = ready ? try? await picture(of: area, window: numbers.dropFirst(4).first) : practice() else { return 1 }
         let request = VNRecognizeTextRequest()
         (request.recognitionLevel, request.usesLanguageCorrection) = (.accurate, true)
         guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return 1 }
@@ -17,15 +17,38 @@ enum Look {
         return 0
     }
 
-    private static func picture(of area: CGRect) async throws -> CGImage {
+    /// The first text that a new program looks for takes macOS five seconds, so that is done beforehand.
+    private static func practice() -> CGImage? {
+        let page = NSImage(size: CGSize(width: 400, height: 100), flipped: false) {
+            NSColor.white.setFill()
+            $0.fill()
+            NSAttributedString(string: "A warm week", attributes: [.font: NSFont.systemFont(ofSize: 40)]).draw(at: CGPoint(x: 20, y: 20))
+            return true
+        }
+        return page.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+
+    private static func picture(of area: CGRect, window: Double?) async throws -> CGImage {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let shot = SCStreamConfiguration()
+        if let window {
+            guard let window = content.windows.first(where: { Double($0.windowID) == window }) else { throw CancellationError() }
+            shot.ignoreShadowsSingleWindow = true
+            // A picture of one window needs the link to the screen, which this call makes.
+            _ = CGMainDisplayID()
+            return try await take(SCContentFilter(desktopIndependentWindow: window), area.size, shot)
+        }
         let middle = CGPoint(x: area.midX, y: area.midY)
         guard let screen = content.displays.first(where: { $0.frame.contains(middle) }) ?? content.displays.first else { throw CancellationError() }
         // Leave out our own rings and captions.
         let filter = SCContentFilter(display: screen, excludingApplications: content.applications.filter { $0.processID == getppid() }, exceptingWindows: [])
-        let shot = SCStreamConfiguration(), scale = CGFloat(filter.pointPixelScale)
         shot.sourceRect = area.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
-        (shot.width, shot.height, shot.showsCursor) = (Int(area.width * scale), Int(area.height * scale), false)
+        return try await take(filter, area.size, shot)
+    }
+
+    private static func take(_ filter: SCContentFilter, _ size: CGSize, _ shot: SCStreamConfiguration) async throws -> CGImage {
+        let scale = CGFloat(filter.pointPixelScale)
+        (shot.width, shot.height, shot.showsCursor) = (Int(size.width * scale), Int(size.height * scale), false)
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: shot)
     }
 
@@ -69,6 +92,9 @@ enum Look {
             (block.frame, block.last) = (block.frame.union(line.frame), line.frame)
             if let i { out[i] = block } else { out.append(block) }
         }
+        // Clearly larger letters than most lines have are a heading.
+        let heights = lines.map(\.frame.height).sorted(), usual = heights.isEmpty ? 0 : heights[heights.count / 2]
+        for i in out.indices { out[i].isHead = out[i].last.height > usual * 1.3 }
         return out
     }
 }

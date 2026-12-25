@@ -15,7 +15,7 @@ enum Sakura {
     static let ink = pair(0x2b1d29, 0xf7eef0), soft = pair(0x655260, 0xc5b6c1)
     static let pink = pair(0xb53f6d, 0xf2a7c3), pick = pair(0xf7d5e2, 0x54344a)
     static let go = pair(0x9c3360, 0xf2a7c3), goInk = pair(0xffffff, 0x2a1220)
-    static let petal = pair(0xf0b6cb, 0x8d4f69), glow = pair(0xf7c3d6, 0x7a3f5a)
+    static let petal = pair(0xf0b6cb, 0x8d4f69), glow = pair(0xf4adc7, 0x944a6d)
     static let stages = [pair(0xfbe7ea, 0x33242f), pair(0xeee6f4, 0x2c2636), pair(0xfbe9dc, 0x362a2d), pair(0xf7dfe4, 0x352530), pair(0xe2d6ee, 0x211d30)]
 }
 
@@ -79,14 +79,13 @@ struct Shape {
 
 /// A moving picture. It plays twice, then rests on a still frame until pointed at.
 final class Film: NSView {
-    var scene: Scene { didSet { play(petals ? 2 : 1) } }
-    private let petals: Bool
+    var scene: Scene { didSet { play(2) } }
     private let back: () -> NSColor
     private var plays = 0.0, began = 0.0, now = 0.0
     private var link: CADisplayLink?
 
-    init(_ scene: Scene, petals: Bool, back: @escaping () -> NSColor) {
-        (self.scene, self.petals, self.back) = (scene, petals, back)
+    init(_ scene: Scene, back: @escaping () -> NSColor) {
+        (self.scene, self.back) = (scene, back)
         super.init(frame: .zero)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
@@ -95,7 +94,7 @@ final class Film: NSView {
     override var isFlipped: Bool { true }
 
     override func viewDidMoveToWindow() {
-        window == nil ? stop() : play(petals ? 2 : 1)
+        window == nil ? stop() : play(2)
     }
 
     override func mouseEntered(with event: NSEvent) { play(1) }
@@ -122,12 +121,11 @@ final class Film: NSView {
 
     override func draw(_ dirty: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        if !petals { NSBezierPath(roundedRect: CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height + 20), xRadius: 10, yRadius: 10).addClip() }
         back().setFill()
         bounds.fill()
-        if petals { Scene.petals(now, in: bounds.size).forEach { $0.draw(context) } }
-        let scale = petals ? bounds.width / 433 : bounds.width / 410
-        context.translateBy(x: (bounds.width - 400 * scale) / 2, y: (bounds.height - 300 * scale) / 2 + (petals ? 0 : 5 * scale))
+        Scene.petals(now, in: bounds.size).forEach { $0.draw(context) }
+        let scale = bounds.width / 433
+        context.translateBy(x: (bounds.width - 400 * scale) / 2, y: (bounds.height - 300 * scale) / 2)
         context.scaleBy(x: scale, y: scale)
         scene.shapes(now.truncatingRemainder(dividingBy: scene.length())).forEach { $0.draw(context) }
     }

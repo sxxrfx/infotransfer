@@ -9,12 +9,9 @@ struct Scene {
     static func named(_ name: String) -> Scene {
         switch name {
         case "key": Scene(length: { 4 }, still: 0.9, shapes: key)
-        case "point": Scene(length: { 7 }, still: 4, shapes: point)
-        case "pick": Scene(length: { 7 }, still: 4, shapes: pick)
-        case "area": Scene(length: { 7 }, still: 4, shapes: area)
+        case "begin": Scene(length: { 5 }, still: 2.6, shapes: begin)
         case "pace": Scene(length: { paceTimes().whole }, still: 2, shapes: pace)
-        case "menu": Scene(length: { 6 }, still: 3, shapes: menu)
-        default: Scene(length: { 7 }, still: 4, shapes: select)
+        default: Scene(length: { 9 }, still: 3.6, shapes: grow)
         }
     }
 
@@ -36,49 +33,48 @@ struct Scene {
 
     private static func mix(_ a: CGFloat, _ b: CGFloat, _ k: CGFloat) -> CGFloat { a + (b - a) * k }
     private static func tapped(_ t: Double, _ at: Double) -> Bool { t > at && t < at + 0.35 }
-    private static func spoken(_ t: Double, _ perSecond: Double = 3.6) -> Double { t > 3 ? (t - 3) * perSecond : -1 }
-    private static func voice(_ t: Double) -> CGFloat { ease(t, 2.8, 3.1) - ease(t, 6.6, 6.9) }
-
     private static let keyName = { Core.state.settings.key == "fn" ? "fn" : "⌥" }
 
     private struct Page {
-        var lines: [[CGRect]] = [[], [], []]
-        var boxes: [CGRect] = []
+        /// Every word in order, and the first word of each block.
+        var words: [CGRect] = [], starts: [Int] = []
         let sheet = Shape(x: 40, y: 24, w: 320, h: 212, r: 12, fill: Sakura.card, stroke: Sakura.line)
 
         init() {
             let lengths: [CGFloat] = [34, 22, 46, 28, 38, 18, 42, 30]
             var y: CGFloat = 43
             for (block, rows) in ([[0.92, 0.8, 0.97, 0.62], [0.88, 0.95, 0.7], [0.96, 0.84, 0.5]] as [[CGFloat]]).enumerated() {
-                let top = y
+                starts.append(words.count)
                 for (row, share) in rows.enumerated() {
                     var x: CGFloat = 64, next = block * 3 + row * 2
                     let end = 64 + share * 272
                     while x < end - 12 {
                         let width = min(lengths[next % 8], end - x)
-                        lines[block].append(CGRect(x: x, y: y, width: width, height: 8))
+                        words.append(CGRect(x: x, y: y, width: width, height: 8))
                         x += width + 7
                         next += 1
                     }
                     y += 16
                 }
-                boxes.append(CGRect(x: 54, y: top - 8, width: 292, height: y - top + 8))
                 y += 14
             }
         }
 
-        /// The words, with one block being read and some of it selected.
-        func words(reading block: Int, at lit: Double, selected: CGFloat = 0) -> [Shape] {
-            var out: [Shape] = []
-            for (b, words) in lines.enumerated() {
-                for (n, word) in words.enumerated() {
-                    let mine = b == block, on = mine && lit >= 0 && Int(lit) == n, done = mine && lit > Double(n)
-                    if mine && CGFloat(n) < selected { out.append(Shape(x: word.minX - 4, y: word.minY - 3, w: word.width + 8, h: 14, r: 3, fill: Sakura.pick)) }
-                    if on { out.append(Shape(x: word.minX - 4, y: word.minY - 4, w: word.width + 8, h: 16, r: 5, fill: Sakura.glow)) }
-                    out.append(Shape(x: word.minX, y: word.minY, w: word.width, h: 8, r: 4, fill: on ? Sakura.pink : Sakura.edge, alpha: on ? 1 : done ? 0.45 : 0.75))
-                }
+        /// The words a size covers, around the second block.
+        func piece(_ size: String) -> Range<Int> {
+            switch size {
+            case "sentence": starts[1]..<starts[1] + 5
+            case "paragraph": starts[1]..<starts[2]
+            case "section": starts[1]..<words.count
+            case "page": 0..<words.count
+            default: 0..<0
             }
-            return out
+        }
+
+        /// The sheet with a piece of it tinted, and one word lit.
+        func shapes(_ piece: Range<Int>, lit: Int) -> [Shape] {
+            [sheet] + piece.map { Shape(x: words[$0].minX - 5, y: words[$0].minY - 5, w: words[$0].width + 10, h: 18, r: 3, fill: Sakura.pick) }
+                + words.enumerated().map { i, word in Shape(x: word.minX, y: word.minY, w: word.width, h: 8, r: 4, fill: i == lit ? Sakura.pink : Sakura.edge, alpha: i == lit ? 1 : 0.7) }
         }
     }
 
@@ -90,8 +86,10 @@ struct Scene {
 
     private static func hand(_ x: CGFloat, _ y: CGFloat) -> Shape { Shape(x: x, y: y, w: 16, h: 22, kind: .hand) }
 
-    private static func ring(_ box: CGRect, _ alpha: CGFloat, thick: CGFloat = 2.5) -> Shape {
-        Shape(x: box.minX, y: box.minY, w: box.width, h: box.height, r: 8, stroke: Sakura.pink, thick: thick, alpha: alpha)
+    private static func chips(_ sizes: [String], on: String, wide: CGFloat = 88) -> [Shape] {
+        [Shape(x: 24, y: 250, w: CGFloat(sizes.count) * wide + 10, h: 34, r: 12, fill: Sakura.back, stroke: Sakura.edge)] + sizes.enumerated().map { i, size in
+            Shape(x: 30 + CGFloat(i) * wide, y: 255, w: wide - 4, h: 24, r: 9, fill: size == on ? Sakura.pink : nil, text: size.capitalized, size: 13, ink: size == on ? Sakura.goInk : Sakura.ink)
+        }
     }
 
     private static func talk(_ t: Double, _ alpha: CGFloat) -> [Shape] {
@@ -102,11 +100,24 @@ struct Scene {
         }
     }
 
-    private static func select(_ t: Double) -> [Shape] {
-        let page = Page(), dragged = ease(t, 0.7, 2)
-        let to = mix(330, 240, ease(t, 1.4, 2))
-        return [page.sheet] + page.words(reading: 0, at: spoken(t), selected: dragged * 18)
-            + [hand(mix(60, to, dragged), mix(50, 98, dragged))] + cap(300, 246, tapped(t, 2.5), keyName()) + talk(t, voice(t))
+    /// A tap reads a paragraph; then less, more, and the whole page.
+    private static func grow(_ t: Double) -> [Shape] {
+        let page = Page(), size = t < 1 ? "" : t < 2.8 ? "paragraph" : t < 4.4 ? "sentence" : t < 5.8 ? "paragraph" : "page", piece = page.piece(size)
+        let lit = switch size {
+        case "": -1
+        case "page": page.starts[1] + 2 + Int((t - 5.8) * 3)
+        default: piece.lowerBound + Int((t - (size == "sentence" ? 2.8 : 1)) * 3) % piece.count
+        }
+        let down = tapped(t, 0.7) || t > 2.5 && t < 3 || t > 4.1 && t < 4.6 || t > 5.5 && t < 6
+        return page.shapes(piece, lit: lit) + cap(318, 246, down, keyName()) + (size.isEmpty ? [] : chips(["sentence", "paragraph", "page"], on: size))
+    }
+
+    /// What one tap starts with.
+    private static func begin(_ t: Double) -> [Shape] {
+        let page = Page(), size = Core.state.settings.begin, on = t > 1.3, piece = page.piece(on ? size : ""), moved = ease(t, 0.2, 0.9)
+        let start = max(piece.lowerBound, on ? page.starts[1] : 0)
+        return page.shapes(piece, lit: on ? start + Int((t - 1.3) * 3.6) % (piece.upperBound - start) : -1)
+            + [hand(mix(330, 150, moved), mix(220, 128, moved))] + cap(318, 246, tapped(t, 1.1), keyName()) + (on ? chips([size], on: size, wide: 100) : [])
     }
 
     private static func key(_ t: Double) -> [Shape] {
@@ -124,39 +135,6 @@ struct Scene {
         }
     }
 
-    private static func point(_ t: Double) -> [Shape] {
-        let page = Page(), moved = ease(t, 0.3, 1.4)
-        return [page.sheet] + page.words(reading: 1, at: spoken(t)) + [ring(page.boxes[1], ease(t, 1.5, 1.8)), hand(mix(330, 200, moved), mix(215, 138, moved))]
-            + cap(300, 246, t > 1.5 && t < 2.7, keyName()) + talk(t, voice(t))
-    }
-
-    private static func pick(_ t: Double) -> [Shape] {
-        let page = Page(), shown = ease(t, 0.9, 1.2), others = shown * (1 - ease(t, 2.6, 2.8))
-        var out = [page.sheet] + page.words(reading: 2, at: spoken(t))
-        for (i, box) in page.boxes.enumerated() {
-            let on = i == 2 && t > 2.2, alpha = i == 2 ? shown : others
-            out += [ring(box, alpha, thick: on ? 2.5 : 1.5),
-                    Shape(x: box.minX - 12, y: box.minY - 8, w: 24, h: 24, r: 12, fill: on ? Sakura.pink : Sakura.back, stroke: Sakura.pink, alpha: alpha,
-                          text: "\(i + 1)", size: 13, ink: on ? Sakura.goInk : Sakura.ink)]
-        }
-        return out + cap(300, 246, tapped(t, 0.6), keyName()) + cap(240, 246, tapped(t, 2.2), "3") + talk(t, voice(t))
-    }
-
-    private static func area(_ t: Double) -> [Shape] {
-        let drawn = ease(t, 1, 2.2), lit = spoken(t, 2.6)
-        var out = [Shape(x: 40, y: 24, w: 320, h: 212, r: 12, fill: Sakura.card, stroke: Sakura.line),
-                   Shape(x: 64, y: 46, w: 272, h: 168, r: 10, fill: Sakura.petal, alpha: 0.55),
-                   Shape(x: 250, y: 60, w: 44, h: 44, r: 22, fill: Sakura.back, alpha: 0.8)]
-        let words: [(CGFloat, CGFloat, CGFloat)] = [(92, 130, 46), (146, 130, 62), (216, 130, 40), (92, 150, 70), (170, 150, 34), (212, 150, 56), (92, 170, 52), (152, 170, 66)]
-        for (i, (x, y, w)) in words.enumerated() {
-            let on = lit >= 0 && Int(lit) == i
-            if on { out.append(Shape(x: x - 4, y: y - 5, w: w + 8, h: 18, r: 5, fill: Sakura.back)) }
-            out.append(Shape(x: x, y: y, w: w, h: 9, r: 4, fill: on ? Sakura.pink : Sakura.ink, alpha: on ? 1 : 0.7))
-        }
-        if t > 1 { out.append(ring(CGRect(x: 78, y: 116, width: mix(4, 206, drawn), height: mix(4, 76, drawn)), 1)) }
-        return out + [hand(78 + 206 * drawn, 116 + 76 * drawn)] + cap(300, 246, tapped(t, 0.5), keyName()) + talk(t, voice(t))
-    }
-
     /// When the first paragraph ends, when the second starts, and the whole.
     private static func paceTimes() -> (first: Double, second: Double, whole: Double) {
         let speed = Core.state.settings.speed, first = 14 / (3.6 * speed), second = first + Core.state.settings.silence
@@ -165,23 +143,9 @@ struct Scene {
 
     private static func pace(_ t: Double) -> [Shape] {
         let page = Page(), times = paceTimes(), rate = 3.6 * Core.state.settings.speed, quiet = t > times.first && t < times.second
-        var out = [page.sheet] + page.words(reading: t < times.second ? 0 : 1, at: t < times.first ? t * rate : t > times.second ? (t - times.second) * rate : 99)
+        let lit = quiet ? -1 : t <= times.first ? Int(t * rate) : page.starts[1] + Int((t - times.second) * rate)
+        var out = page.shapes(t < times.second ? 0..<page.starts[1] : page.piece("paragraph"), lit: lit)
         if quiet { out.append(Shape(x: 64, y: 109, w: 272 * (t - times.first) / (times.second - times.first), h: 3, r: 1.5, fill: Sakura.pink, alpha: 0.7)) }
         return out + talk(t, quiet ? 0 : 1)
-    }
-
-    private static func menu(_ t: Double) -> [Shape] {
-        let open = ease(t, 1.4, 1.7) - ease(t, 5.3, 5.6), moved = ease(t, 0.3, 1.2)
-        var out = [Shape(x: 0, y: 60, w: 400, h: 30, fill: Sakura.card, stroke: Sakura.line)]
-        out += ([306, 340, 372] as [CGFloat]).map { Shape(x: $0, y: 70, w: 14, h: 10, r: 3, fill: Sakura.edge, alpha: 0.6) }
-        out.append(Shape(x: 258, y: 63, w: 32, h: 24, r: 7, fill: t > 1.2 && t < 5.4 ? Sakura.pick : nil))
-        out += ([5, 11, 16, 9, 4] as [CGFloat]).enumerated().map { i, h in Shape(x: 264 + CGFloat(i) * 4.6, y: 75 - h / 2, w: 2.6, h: h, r: 1.3, fill: Sakura.pink) }
-        if open > 0 {
-            out.append(Shape(x: 196, y: 96, w: 184, h: 142, r: 10, fill: Sakura.card, stroke: Sakura.line, alpha: open))
-            out += ["Read selection", "Read clipboard", "Settings…", "Quit"].enumerated().map { i, label in
-                Shape(x: 210, y: 106 + CGFloat(i) * 31, w: 150, h: 26, alpha: open, text: label, weight: .medium, left: true)
-            }
-        }
-        return out + [hand(mix(120, 276, moved), mix(200, 80, moved))]
     }
 }

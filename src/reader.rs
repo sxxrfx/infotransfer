@@ -177,6 +177,11 @@ impl Reader {
 
     /// Reads a passage, from one of its UTF-16 units on.
     pub fn read(&self, passage: Passage, from: usize) -> Result<(), String> {
+        self.read_since(Instant::now(), passage, from)
+    }
+
+    /// The same, for a wish that is already a moment old.
+    pub fn read_since(&self, asked: Instant, passage: Passage, from: usize) -> Result<(), String> {
         let problem = match passage.as_str() {
             text if text.trim().is_empty() => Some("There is no text to read here."),
             text if text.len() > TOO_LONG => Some("This text is too long to read in one go. Select a part of it."),
@@ -199,7 +204,7 @@ impl Reader {
             picture.first_sound = None;
             picture.turn
         };
-        self.order(Order::Read(passage, from, Instant::now(), turn));
+        self.order(Order::Read(passage, from, asked, turn));
         Ok(())
     }
 
