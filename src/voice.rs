@@ -9,7 +9,6 @@ use std::collections::HashMap;
 pub const RATE: usize = 24_000;
 /// Samples per duration step, 25 ms.
 pub const STEP: usize = 600;
-/// The most phonemes one call can take.
 pub const LONGEST: usize = 510;
 /// Samples per frame of the sound stage.
 const FRAME: usize = 300;

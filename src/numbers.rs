@@ -103,7 +103,6 @@ pub fn number(text: &str) -> Vec<String> {
     out
 }
 
-/// "1980s" and "90s".
 pub fn decade(text: &str) -> Vec<String> {
     let mut out = number(text);
     if let Some(last) = out.pop() {

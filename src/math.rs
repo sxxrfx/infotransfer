@@ -76,7 +76,6 @@ impl Rows {
     pub fn each(&mut self) -> std::slice::ChunksExactMut<'_, f32> {
         self.data.chunks_exact_mut(self.width)
     }
-    /// Puts matrices side by side.
     pub fn beside(parts: &[&Rows]) -> Rows {
         let count = parts[0].count();
         let mut data = Vec::with_capacity(count * parts.iter().map(|p| p.width).sum::<usize>());
@@ -159,7 +158,6 @@ pub fn unpool(x: &Rows, weight: &[f32], bias: &[f32]) -> Rows {
     out
 }
 
-/// Normalises each row, then scales and shifts each channel.
 pub fn norm_rows(x: &mut Rows, scale: &[f32], shift: &[f32], epsilon: f32) {
     let size = x.width as f32;
     for row in x.each() {

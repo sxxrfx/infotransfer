@@ -219,7 +219,6 @@ impl Words {
         None
     }
 
-    /// The sounds of one lowercase word.
     pub fn say(&self, word: &str) -> Vec<u8> {
         if let Some(said) = self.find(word) {
             return said;

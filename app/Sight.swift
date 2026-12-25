@@ -10,7 +10,6 @@ enum Sight {
         Eyes.openSettings("Privacy_ScreenCapture")
     }
 
-    /// Makes the first real look quick.
     static func prepare() {
         let helper = Process()
         (helper.executableURL, helper.qualityOfService) = (Bundle.main.url(forAuxiliaryExecutable: "Sight"), .background)

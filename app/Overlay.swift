@@ -146,7 +146,6 @@ final class Bar: Flipped {
         bounds.outline(Sakura.edge, round: 18)
     }
 
-    /// Views beside each other, in the middle of the bar.
     private struct Row {
         let height: CGFloat, gap: CGFloat
         private(set) var width: CGFloat
@@ -215,7 +214,6 @@ final class Marks: NSView {
     private(set) var isShowing = false
     override var isFlipped: Bool { true }
 
-    /// Draws the word, and the boxes when they are new.
     func show(word box: CGRect, in boxes: [CGRect]?) {
         let middle = Eyes.flip(box), screen = Floating.screen(at: CGPoint(x: middle.midX, y: middle.midY))
         if layer == nil {

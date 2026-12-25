@@ -123,7 +123,6 @@ enum Eyes {
         NSWorkspace.shared.open(url)
     }
 
-    // MARK: Asking other apps
 
     private static func raw(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?

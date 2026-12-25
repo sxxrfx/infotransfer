@@ -186,7 +186,6 @@ final class Segments: Flipped {
     override func draw(_ dirty: NSRect) { bounds.fill(Sakura.control, round: 9) }
 }
 
-/// A round button with a sign on it.
 final class Round: Press {
     enum Sign { case play, pause, minus, plus }
     private let sign: Sign
@@ -373,10 +372,8 @@ final class Slider: Press {
     }
 }
 
-/// A line of text that can be changed.
 final class Field: NSTextField, NSTextFieldDelegate {
     private let done: (String) -> Void
-    /// The taught word this field belongs to.
     let word: String
 
     init(_ name: String, _ text: String, of word: String, done: @escaping (String) -> Void) {

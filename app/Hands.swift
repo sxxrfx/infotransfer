@@ -160,7 +160,6 @@ enum Hands {
         Stage.refresh()
     }
 
-    // MARK: Reading
 
     static func tell(_ refusal: Refusal) { Core.run("tell", ["text": refusal.notice]) }
 

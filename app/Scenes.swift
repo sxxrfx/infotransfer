@@ -112,7 +112,6 @@ struct Scene {
         return page.shapes(piece, lit: lit) + cap(318, 246, down, keyName()) + (size.isEmpty ? [] : chips(["sentence", "paragraph", "page"], on: size))
     }
 
-    /// What one tap starts with.
     private static func begin(_ t: Double) -> [Shape] {
         let page = Page(), size = Core.state.settings.begin, on = t > 1.3, piece = page.piece(on ? size : ""), moved = ease(t, 0.2, 0.9)
         let start = max(piece.lowerBound, on ? page.starts[1] : 0)
