@@ -60,12 +60,23 @@ final class Windows: NSObject, NSWindowDelegate {
     /// Opens the settings on a word that Heart should say differently.
     func teach(_ word: String) {
         Core.run("stop")
+        finishTyping()
         teaching = settings.ownWords.contains { $0.word == word } ? nil : Core.Word(word: word, say: "")
         part = "words"
         open("settings")
-        let fields = window?.contentView?.everything.compactMap { $0 as? Field } ?? []
         window?.makeFirstResponder(teaching == nil ? fields.last { $0.word == word } : fields.last)
     }
+
+    func quit() {
+        finishTyping()
+        Core.run("quit")
+    }
+
+    private var fields: [Field] { window?.contentView?.everything.compactMap { $0 as? Field } ?? [] }
+    private var typing: Field? { fields.first { $0.currentEditor() != nil } }
+
+    /// Saves what was typed, as leaving the field does.
+    private func finishTyping() { if typing != nil { window?.makeFirstResponder(nil) } }
 
     func windowWillClose(_ notification: Notification) {
         if name == "welcome", !settings.welcomed { Core.run("set", ["welcomed": true]) }
@@ -93,16 +104,20 @@ final class Windows: NSObject, NSWindowDelegate {
     private func build() {
         guard let content = window?.contentView as? Flipped else { return }
         built = shape
-        let focused = window?.firstResponder as? Press, editing = window?.firstResponder is NSText
-        guard !editing || name != "settings" || !content.everything.contains(where: { ($0 as? Field)?.currentEditor() != nil }) else { return later() }
+        let focused = window?.firstResponder as? Press, typing = typing, editor = typing?.currentEditor()
+        let typed = editor?.string ?? "", chosen = editor?.selectedRange ?? NSRange()
+        typing?.delegate = nil
         content.subviews.filter { $0 !== film }.forEach { $0.removeFromSuperview() }
         name == "welcome" ? welcome(content) : preferences(content)
         content.redraw()
         if let focused, let view = content.find(focused.name) { window?.makeFirstResponder(view) }
+        // Someone who is typing goes on in the new field.
+        if let typing, let field = fields.first(where: { $0.word == typing.word && $0.placeholderString == typing.placeholderString }) {
+            field.stringValue = typed
+            window?.makeFirstResponder(field)
+            field.currentEditor()?.selectedRange = chosen
+        }
     }
-
-    /// Someone is typing in a field; building now would take it away.
-    private func later() { built = "" }
 
     /// The practice sentence and the place of each word: what is selected of it, or all.
     func trial() -> [String: Any] {
@@ -144,6 +159,7 @@ final class Windows: NSObject, NSWindowDelegate {
 
     private func say(_ pieces: [Sentence.Piece], _ size: CGFloat, _ width: CGFloat) -> Sentence {
         let view = Sentence(size, width: width) { [self] in
+            finishTyping()
             part = $0
             build()
         }
@@ -182,12 +198,13 @@ final class Windows: NSObject, NSWindowDelegate {
             sample()
         case "words":
             for word in settings.ownWords { row(panel, word) }
-            if let teaching { row(panel, teaching) }
+            if let teaching { row(panel, teaching, isNew: true) }
             if settings.ownWords.isEmpty, teaching == nil { panel.row("Add a word that Heart gets wrong.", soft: true) }
             let add = Button("Add a word", .link) { [self] in
+                finishTyping()
                 (teaching, gone) = (Core.Word(word: "", say: ""), nil)
                 build()
-                window?.makeFirstResponder(window?.contentView?.everything.compactMap { $0 as? Field }.suffix(2).first)
+                window?.makeFirstResponder(fields.suffix(2).first)
             }
             let back = gone.map { word in
                 Button("Put \(word.word) back", .link) { [self] in
@@ -214,22 +231,30 @@ final class Windows: NSObject, NSWindowDelegate {
 
     private static let switchSize = CGSize(width: 42, height: 25)
 
-    private func row(_ panel: Panel, _ word: Core.Word) {
-        var now = word
-        let save = { [self] in
-            guard now != word, !now.word.isEmpty, !now.say.isEmpty else { return }
-            if word == teaching { teaching = nil } else if now.word != word.word { Core.run("forget", ["word": word.word]) }
-            Core.run("say-as", ["word": now.word, "say": now.say])
+    private func row(_ panel: Panel, _ word: Core.Word, isNew: Bool = false) {
+        let place = isNew ? "" : word.word
+        func save(_ part: WritableKeyPath<Core.Word, String>, _ text: String) {
+            var now = isNew ? teaching ?? word : word
+            now[keyPath: part] = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard now != word else { return }
+            if isNew { teaching = now }
+            guard !now.word.isEmpty, !now.say.isEmpty else { return }
+            if isNew { teaching = nil }
+            fields.filter { $0.word == place }.forEach { $0.word = now.word }
+            Core.run("say-as", ["word": now.word, "say": now.say, "instead": word.word])
         }
-        panel.word(Field("Written", word.word, of: word.word) { now.word = $0; save() }, Field("Said as", word.say, of: word.word) { now.say = $0; save() },
+        panel.word(Field("Written", word.word, of: place) { save(\.word, $0) }, Field("Said as", word.say, of: place) { save(\.say, $0) },
                    Button("Remove", .plain) { [self] in
-                       teaching = nil
-                       if settings.ownWords.contains(now) {
-                           gone = now
-                           Core.run("forget", ["word": now.word])
-                       } else {
-                           build()
+                       if let typing, typing.word == place {
+                           typing.delegate = nil
+                           window?.makeFirstResponder(nil)
                        }
+                       guard isNew else {
+                           gone = word
+                           return Core.run("forget", ["word": word.word])
+                       }
+                       teaching = nil
+                       build()
                    })
     }
 
@@ -342,7 +367,7 @@ final class Windows: NSObject, NSWindowDelegate {
 
         let copied = Button("Read what I copied", .link) { Core.run("read-clipboard") }
         content.put(copied, 44, foot, copied.room, 36)
-        let quit = Button("Quit", .plain) { Core.run("quit") }, first = Button("First launch", .plain) { [self] in open("welcome") }
+        let quit = Button("Quit", .plain) { [self] in quit() }, first = Button("First launch", .plain) { [self] in open("welcome") }
         content.put(quit, size.width - 32 - quit.room, foot, quit.room, 36)
         content.put(first, size.width - 32 - quit.room - first.room, foot, first.room, 36)
     }
@@ -363,7 +388,7 @@ final class Window: NSWindow {
     }
 
     override func cancelOperation(_ sender: Any?) {}
-    @objc private func quit() { Core.run("quit") }
+    @objc private func quit() { Windows.shared.quit() }
 }
 
 func speedText(_ speed: Double) -> String {

@@ -388,12 +388,14 @@ impl Core {
                 if entry.word.is_empty() || entry.say.is_empty() {
                     return Err("both the word and how to say it are needed".into());
                 }
+                // The word as it was written before, when the user corrects that.
+                let instead = request["instead"].as_str().unwrap_or(&entry.word).to_owned();
                 self.change(|s| {
                     let mut new = s.clone();
-                    match new.own_words.iter_mut().find(|e| e.word.eq_ignore_ascii_case(&entry.word)) {
-                        Some(old) => *old = entry,
-                        None => new.own_words.push(entry),
-                    }
+                    let is_it = |e: &Entry| e.word.eq_ignore_ascii_case(&entry.word) || e.word.eq_ignore_ascii_case(&instead);
+                    let at = new.own_words.iter().position(is_it).unwrap_or(new.own_words.len());
+                    new.own_words.retain(|e| !is_it(e));
+                    new.own_words.insert(at, entry.clone());
                     Ok(new)
                 })
             }
@@ -541,6 +543,14 @@ mod tests {
         core.run(&json!({"do": "say-as", "word": "PR", "say": "pull request"}));
         core.run(&json!({"do": "say-as", "word": "pr", "say": "public relations"}));
         assert_eq!(core.state()["settings"]["own_words"], json!([{"word": "pr", "say": "public relations"}]));
+        core.run(&json!({"do": "say-as", "word": "Nguyen", "say": "win"}));
+        // A corrected spelling stays in its place, and takes the place of a word that is the same.
+        for word in ["PRs", "Nguyen"] {
+            let answer = core.run(&json!({"do": "say-as", "word": word, "say": "pull requests", "instead": if word == "PRs" { "pr" } else { "PRs" }}));
+            let list = answer["settings"]["own_words"].clone();
+            assert_eq!(list[0], json!({"word": word, "say": "pull requests"}));
+            assert_eq!(list.as_array().unwrap().len(), if word == "PRs" { 2 } else { 1 });
+        }
         assert_eq!(core.run(&json!({"do": "forget", "word": "nothing"}))["ok"], false);
         assert_eq!(core.run(&json!({"do": "set", "colour": "red"}))["ok"], false);
         let (kept, told) = Store::new(&folder).load();

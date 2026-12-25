@@ -374,7 +374,10 @@ final class Slider: Press {
 
 final class Field: NSTextField, NSTextFieldDelegate {
     private let done: (String) -> Void
-    let word: String
+    /// The saved word that this field belongs to; nothing for a new one.
+    var word: String
+    /// The other field of the same word.
+    weak var other: Field?
 
     init(_ name: String, _ text: String, of word: String, done: @escaping (String) -> Void) {
         (self.done, self.word) = (done, word)
@@ -389,7 +392,18 @@ final class Field: NSTextField, NSTextFieldDelegate {
     }
 
     required init?(coder: NSCoder) { nil }
-    func controlTextDidEndEditing(_ notification: Notification) { done(stringValue) }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        done(stringValue)
+        DispatchQueue.main.async(execute: Windows.shared.refresh)
+    }
+
+    /// Return saves the word, or goes to the field that is still empty.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard command == #selector(insertNewline) else { return false }
+        window?.makeFirstResponder(other?.stringValue == "" ? other : nil)
+        return true
+    }
 }
 
 /// A card with rows, a thin line between each two.
@@ -421,6 +435,7 @@ final class Panel: Flipped {
     func slider(_ slider: Slider) { put(slider, 0, begin(68), frame.width, 68) }
 
     func word(_ written: Field, _ said: Field, _ remove: Button) {
+        (written.other, said.other) = (said, written)
         let y = begin(48)
         for (field, x, wide) in [(written, 14, 146), (said, 168, frame.width - 276)] as [(Field, CGFloat, CGFloat)] {
             fields.append(CGRect(x: x, y: y + 8, width: wide, height: 32))
