@@ -121,6 +121,10 @@ impl Queue {
         self.level.store(0, Release);
         self.past.store(0, Release);
     }
+    /// Lets go of old sound. Only while no output is running and nothing waits.
+    pub fn empty(&self) {
+        crate::memory::empty(&self.ring);
+    }
     pub fn written(&self) -> u64 {
         self.written.load(Acquire)
     }

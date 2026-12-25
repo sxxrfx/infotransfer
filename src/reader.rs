@@ -612,6 +612,7 @@ impl Worker {
             if self.awake && !self.running && self.last_use.elapsed() >= self.timing.rest {
                 self.speaker.rest();
                 self.set_awake(false);
+                self.queue.empty();
                 give_memory_back();
             }
             return;

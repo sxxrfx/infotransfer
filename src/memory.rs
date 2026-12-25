@@ -6,6 +6,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::c_void;
 use std::ptr::null_mut;
+use std::sync::atomic::AtomicU32;
 
 /// Smaller blocks are not worth a call to the kernel.
 const BIG: usize = 16 * 1024;
@@ -37,5 +38,16 @@ unsafe impl GlobalAlloc for Memory {
             return unsafe { System.dealloc(block, layout) };
         }
         unsafe { munmap(block.cast(), layout.size()) };
+    }
+}
+
+/// Gives the memory of a big block back without giving up the block. All of it
+/// is zero afterwards.
+pub fn empty(block: &[AtomicU32]) {
+    const PRIVATE_ANONYMOUS_HERE: i32 = 0x2 | 0x1000 | 0x10;
+    assert!(size_of_val(block) >= BIG, "small blocks share their pages with others");
+    // SAFETY: a big block has its pages for itself, and any value is a good number.
+    unsafe {
+        mmap(block.as_ptr().cast_mut().cast(), size_of_val(block), 1 | 2, PRIVATE_ANONYMOUS_HERE, -1, 0);
     }
 }
