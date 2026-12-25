@@ -44,6 +44,12 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
     ("help", &[], "This list"),
 ];
 
+/// Every command, what it takes and what it does.
+pub fn help() -> Value {
+    let list = COMMANDS.iter().map(|(name, takes, what)| json!({ "do": name, "takes": takes, "what": what }));
+    json!({ "ok": true, "commands": list.collect::<Vec<_>>() })
+}
+
 const SAMPLE: &str = "This is how fast I will read to you.\n\nAnd that was the silence between two paragraphs.";
 
 pub type Native = Box<dyn Fn(&Value) -> Value + Send + Sync>;
@@ -410,7 +416,7 @@ impl Core {
                     std::thread::sleep(Duration::from_millis(5));
                 }
             }
-            "help" => Ok(json!({ "commands": COMMANDS.iter().map(|(n, a, w)| json!({ "do": n, "takes": a, "what": w })).collect::<Vec<_>>() })),
+            "help" => Ok(help()),
             name if COMMANDS.iter().any(|c| c.0 == name) => match (self.native)(request) {
                 answer if answer["ok"] == false => Err(answer["error"].as_str().unwrap_or("that did not work").into()),
                 answer => Ok(answer),

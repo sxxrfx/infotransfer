@@ -229,7 +229,7 @@ impl Words {
         {
             return with_ending(self.say(stem), ending);
         }
-        self.from_listed(word).unwrap_or_else(|| self.letters.say(word))
+        self.derived_from_listed(word).unwrap_or_else(|| self.letters.say(word))
     }
 
     /// Another reading of the same spelling, such as the verb "record".
@@ -238,7 +238,7 @@ impl Words {
     }
 
     /// "Repos" from "repo", when the list has the shorter word.
-    fn from_listed(&self, word: &str) -> Option<Vec<u8>> {
+    fn derived_from_listed(&self, word: &str) -> Option<Vec<u8>> {
         let listed = |stem: &str| (stem.len() > 2).then(|| self.find(stem)).flatten();
         if let Some(stem) = word.strip_suffix("ing") {
             let doubled = || stem.strip_suffix(|c: char| stem[..stem.len() - 1].ends_with(c)).and_then(listed);

@@ -1,6 +1,6 @@
 //! The control line: a socket in the app's own folder that only this user can open.
 
-use crate::command::{Core, folder, parse};
+use crate::command::{Core, folder, help, parse};
 use serde_json::{Value, json};
 use std::fs::{self, Permissions};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -59,7 +59,10 @@ pub fn command_line(words: &[String]) -> i32 {
             io::stdin().read_to_string(&mut text).map_err(|e| e.to_string())?;
             request["text"] = json!(text);
         }
-        ask(&folder(), &request).map_err(|_| "InfoTransfer is not open".to_string())
+        match ask(&folder(), &request) {
+            Err(_) if request["do"] == "help" => Ok(help()),
+            answer => answer.map_err(|_| "InfoTransfer is not open".to_string()),
+        }
     });
     let answer = answer.unwrap_or_else(|problem| json!({ "ok": false, "error": problem }));
     let _ = writeln!(io::stdout(), "{answer:#}");
