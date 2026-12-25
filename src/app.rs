@@ -25,7 +25,7 @@ pub struct App {
     pub stage: Stage,
     pub face: Face,
     pub may_see_text: bool,
-    /// As of the last time a window or a command asked. macOS takes 8 ms to say it.
+    /// As of when a window last opened. macOS takes 8 ms to say it, too long for the main thread.
     pub may_see_screen: bool,
     /// Whether macOS opens the app when the user logs in, once that was asked.
     pub login: Option<bool>,
@@ -166,9 +166,15 @@ impl App {
     }
 
     fn permission(&mut self) {
-        let now = mac::may_see_text();
-        if std::mem::replace(&mut self.may_see_text, now) != now {
+        let before = (self.may_see_text, self.may_see_screen);
+        self.may_see_text = mac::may_see_text();
+        if self.face.window.is_some() {
+            self.may_see_screen = mac::may_see_screen();
+        }
+        if before.0 != self.may_see_text {
             self.watch();
+        }
+        if before != (self.may_see_text, self.may_see_screen) {
             self.refresh();
         }
     }
@@ -362,7 +368,6 @@ fn clipboard() -> Result<Value, String> {
 fn state() -> Result<Value, String> {
     let may_see_screen = mac::may_see_screen();
     let (mut all, open) = wait(move |app| {
-        app.may_see_screen = may_see_screen;
         let mut all = app.core.state();
         all["may_see_text"] = json!(app.may_see_text);
         all["may_see_screen"] = json!(may_see_screen);

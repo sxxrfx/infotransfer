@@ -150,10 +150,14 @@ fn heard(line: &str) {
                 let _ = asked.send(said);
             }
         }),
-        Some("window") => later(move |app| {
-            app.face.window = said["name"].as_str().map(String::from);
-            app.refresh();
-        }),
+        Some("window") => {
+            let may_see_screen = mac::may_see_screen();
+            later(move |app| {
+                app.may_see_screen = may_see_screen;
+                app.face.window = said["name"].as_str().map(String::from);
+                app.refresh();
+            });
+        }
         Some("hover") => later(move |app| {
             app.stage.hovered = on;
             app.refresh();
@@ -182,11 +186,7 @@ pub fn ask(question: Value) -> Result<Value, String> {
         Some("show" | "clipboard") => 3,
         _ => 5,
     };
-    let may_see_screen = mac::may_see_screen();
-    let old = wait(move |app| {
-        app.may_see_screen = may_see_screen;
-        app.face.is_open().then_some(app.face.turn)
-    })?;
+    let old = wait(|app| app.face.is_open().then_some(app.face.turn))?;
     let mut answer = ask_once(question.clone(), patience);
     // One that ran before and hangs now is replaced, once.
     if answer.is_none()

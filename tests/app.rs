@@ -472,6 +472,21 @@ fn a_hanging_window_program_is_replaced_when_a_window_is_wanted() {
 
 #[test]
 #[ignore = "needs the built app: sh app/build.sh"]
+fn settings_that_open_by_themselves_know_what_is_allowed() {
+    let stand_in = r#"cat "$INFOTRANSFER_HOME/says" & cat > "$INFOTRANSFER_HOME/told""#;
+    let copy = Copy::start_with("allowed", welcomed(), Some(("Helpers/InfoTransfer", stand_in)));
+    copy.run(&["read", LONG]);
+    // A click on the picture in the menu bar opens them without asking the core.
+    copy.window_says(&json!({ "do": "window", "name": "settings" }));
+    sleep(Duration::from_millis(500));
+    let told = fs::read_to_string(copy.folder.join("told")).unwrap();
+    let told: Vec<Value> = told.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let last = told.iter().rev().find_map(|line| line.get("state")).unwrap();
+    assert_eq!(last["may_see_screen"], copy.state()["may_see_screen"]);
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
 fn quitting_also_ends_a_window_program_that_was_let_go() {
     let copy = Copy::start("let-go", welcomed());
     let old = copy.read_long()["window_pid"].clone();
