@@ -162,12 +162,14 @@ fn heard(line: &str) {
 /// Asks the window program something, starting it if needed. Not for the main thread.
 pub fn ask(question: Value) -> Result<Value, String> {
     let (give, answer) = channel();
+    // Whoever asks how things are should hear it soon, even when the window hangs.
+    let patience = Duration::from_secs(if question["do"] == "state" { 1 } else { 5 });
     later(move |app| {
         app.start_face();
         app.refresh();
         app.face.ask(question, give);
     });
-    let mut answer = answer.recv_timeout(Duration::from_secs(5)).map_err(|_| "the window did not answer".to_string())?;
+    let mut answer = answer.recv_timeout(patience).map_err(|_| "the window did not answer".to_string())?;
     if let Some(problem) = answer["error"].as_str() {
         return Err(problem.into());
     }

@@ -171,6 +171,7 @@ impl App {
 
     fn quit(&mut self) {
         self.drive(false).ok();
+        mac::end(self.face.app);
         std::process::exit(0);
     }
 
@@ -342,6 +343,7 @@ fn state() -> Result<Value, String> {
         let mut all = app.core.state();
         all["may_see_text"] = json!(app.may_see_text);
         all["may_see_screen"] = json!(mac::may_see_screen());
+        all["holding"] = json!(app.hands.holding);
         all["looking"] = json!(app.hands.looking);
         all["drive"] = json!(app.is_driving());
         all["pid"] = json!(std::process::id());

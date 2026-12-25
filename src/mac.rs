@@ -88,6 +88,7 @@ unsafe extern "C" {
     fn dispatch_queue_attr_make_with_qos_class(kind: *const c_void, class: u32, priority: i32) -> *const c_void;
     fn clock_gettime_nsec_np(clock: u32) -> u64;
     fn dlsym(library: isize, name: *const c_char) -> *const c_void;
+    fn kill(app: i32, signal: i32) -> i32;
 }
 
 #[link(name = "objc")]
@@ -377,6 +378,15 @@ pub fn sign_in() {
             me(&mut [0; 2]);
         }
     });
+}
+
+/// Ends one of our own programs, even when it hangs.
+pub fn end(app: i32) {
+    const AT_ONCE: i32 = 9;
+    // 0 would mean every program that was started together with this one.
+    if app > 0 {
+        unsafe { kill(app, AT_ONCE) };
+    }
 }
 
 /// The process number of the app in front, or 0.

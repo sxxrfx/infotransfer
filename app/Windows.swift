@@ -199,7 +199,7 @@ final class Windows: NSObject, NSWindowDelegate {
             panel.row("Open when I log in", Switch("Open when I log in", isOn: { Core.state.login == true }) { [self] in Core.run("login", ["on": !opensAtLogin]) }, Self.switchSize)
         case "menu":
             panel.row("Always show in the menu bar", Switch("Always show in the menu bar", isOn: { Core.state.settings.menuBar }) { Core.run("set", ["menu_bar": !Core.state.settings.menuBar]) }, Self.switchSize)
-            panel.row("This keeps 20 MB of memory in use. Without it, open InfoTransfer again to come here.", soft: true)
+            panel.row("Uses about 20 MB of memory. Or open InfoTransfer again to come here.", soft: true)
         case "access":
             let button = Button(Core.state.maySeeText ? "Allowed" : "Open the list", .second) { Core.run("allow", ["what": "text"]) }
             panel.row("Selected text in other apps", button, CGSize(width: button.room, height: 34))
