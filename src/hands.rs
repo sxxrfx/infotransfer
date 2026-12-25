@@ -262,12 +262,21 @@ impl App {
         self.hands.request
     }
 
-    /// Reads what a command found, unless Escape or something newer came first.
+    /// The command with this number knows now what there is to read. Says
+    /// whether that still counts: Escape or something newer may have come first.
+    pub fn asked(&mut self, number: u64) -> bool {
+        if number == self.hands.request {
+            self.hands.asking = false;
+            self.refresh();
+        }
+        self.core.reader.is_current(number)
+    }
+
+    /// Reads what a command found.
     pub fn answer(&mut self, number: u64, found: Result<Option<Found>, String>, size: Option<Value>) -> Result<Value, String> {
-        if !self.core.reader.is_current(number) {
+        if !self.asked(number) {
             return Ok(json!({ "late": true }));
         }
-        self.hands.asking = false;
         let answer = match found {
             Ok(Some(found)) => {
                 self.read(Arc::new(found), size, false);

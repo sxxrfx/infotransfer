@@ -325,6 +325,12 @@ impl Core {
         self.reader.stop();
     }
 
+    /// Nothing on its way may start any more, just like after a stop.
+    fn pause(&self) {
+        self.reader.begin();
+        self.reader.pause();
+    }
+
     fn answer(&self, request: &Value) -> Result<Value, String> {
         let name = request["do"].as_str().ok_or("a command needs a \"do\"")?;
         let text = |name: &str| request[name].as_str().ok_or_else(|| format!("{name} is missing"));
@@ -346,7 +352,7 @@ impl Core {
                 done
             }
             "pause" => {
-                self.reader.pause();
+                self.pause();
                 done
             }
             "resume" => {
@@ -354,7 +360,7 @@ impl Core {
                 done
             }
             "toggle" => {
-                self.reader.toggle();
+                if self.reader.is_going() { self.pause() } else { self.reader.resume() }
                 done
             }
             "stop" => {

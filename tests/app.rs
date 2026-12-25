@@ -372,6 +372,41 @@ fn a_wish_that_took_long_does_not_come_after_escape_or_a_newer_one() {
 
 #[test]
 #[ignore = "needs the built app: sh app/build.sh"]
+fn a_pause_also_ends_a_wish_that_takes_long() {
+    let copy = Copy::start_with("late-pause", welcomed(), Some(WINDOW));
+    copy.run(&["read", LONG]);
+    copy.until("it reads", |s| s["status"] == "reading" && s["window_pid"] != 0);
+    std::thread::scope(|all| {
+        let wish = all.spawn(|| copy.run(&["read-clipboard"]));
+        sleep(Duration::from_millis(300));
+        copy.run(&["pause"]);
+        copy.window_says(&json!({ "answer": 1, "text": "This was copied a while ago." }));
+        assert_eq!(wish.join().unwrap()["late"], true);
+    });
+    sleep(Duration::from_millis(300));
+    let state = copy.state();
+    assert_eq!((&state["status"], &state["text"]), (&json!("paused"), &json!(LONG)));
+    copy.run(&["stop"]);
+    assert_eq!(copy.run(&["key", "escape"])["taken"], false, "nothing is left to stop");
+
+    copy.run(&["read", LONG]);
+    std::thread::scope(|all| {
+        let wish = all.spawn(|| copy.run(&["read-clipboard"]));
+        sleep(Duration::from_millis(300));
+        copy.run(&["again"]);
+        copy.window_says(&json!({ "answer": 2, "text": "This was copied a while ago." }));
+        assert_eq!(wish.join().unwrap()["late"], true);
+    });
+    copy.until("it is over", |s| s["status"] == "idle" || s["word"]["from"].as_u64() > Some(20));
+    copy.run(&["set", "speed=2"]);
+    copy.within(20.0, "it is over", |s| s["status"] == "idle");
+    // After a reading there is a moment in which Escape puts away the bar.
+    sleep(Duration::from_millis(4500));
+    assert_eq!(copy.run(&["key", "escape"])["taken"], false, "nothing is left to stop");
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
 fn a_late_picture_says_nothing_over_a_newer_reading() {
     let copy = Copy::start_with("cover", welcomed(), Some(("MacOS/Sight", "sleep 1; echo '[]'")));
     copy.run(&["key", "down", &format!("pid={}", copy.app.id())]);

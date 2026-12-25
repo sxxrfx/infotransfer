@@ -333,10 +333,9 @@ fn clipboard() -> Result<Value, String> {
     let number = wait(App::ask)?;
     let copied = face::ask(json!({ "do": "clipboard" }));
     wait(move |app| {
-        if !app.core.reader.is_current(number) {
+        if !app.asked(number) {
             return Ok(json!({ "late": true }));
         }
-        app.cancel();
         let copied = copied?;
         match copied["text"].as_str() {
             _ if copied["hidden"] == true => app.tell(eyes::PASSWORD),
