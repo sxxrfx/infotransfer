@@ -732,11 +732,12 @@ impl Worker {
     /// Ends the reading of one turn. A newer reading may already be waiting in
     /// line; what the picture says about that one must stay.
     fn end(&mut self, turn: u64) {
-        self.session = None;
+        let was_heard = self.session.take().is_some_and(|session| session.held.is_none());
+        let taken = self.queue.taken();
         self.queue.hold(true);
         self.queue.clear();
         let mut picture = lock(&self.picture);
-        if let Some(word) = picture.heard(self.queue.taken()).filter(|_| picture.turn == turn) {
+        if let Some(word) = picture.heard(taken).filter(|_| was_heard && picture.turn == turn) {
             picture.at = word.start;
         }
         picture.marks.clear();

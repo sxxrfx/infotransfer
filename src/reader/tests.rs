@@ -350,6 +350,21 @@ fn prepared_sound_waits_for_the_key_and_then_starts_at_once() {
 }
 
 #[test]
+fn sound_that_was_only_prepared_leaves_the_last_place_alone() {
+    let b = bench(0);
+    b.reader.say("alpha beta gamma").unwrap();
+    b.wait("the last word", |s| s.at == 11);
+    b.wait_for(Status::Idle);
+    b.reader.prepare(Passage::all(LINE), 0);
+    // It is kept for four seconds, for when the key comes up.
+    let since = Instant::now();
+    while since.elapsed() < Duration::from_millis(4300) {
+        assert_eq!(b.reader.snapshot().at, 11);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn a_new_speed_carries_on_from_the_same_word() {
     let b = bench(0);
     b.reader.say(LINE).unwrap();
