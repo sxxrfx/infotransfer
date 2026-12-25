@@ -45,7 +45,7 @@ Read every result with the `/statechart` skill of pstack. It turns a counterexam
 
 The models take for granted that macOS passes Escape to the app. `take_keys` in `src/app.rs` asks for it whenever there is something to stop, and `escape-real` in `verify-infotransfer` reads from macOS that this works. In the first 13 ms after the reading key works, right after a launch, Escape still goes to the app in front.
 
-Sync commit: `9ead247` (the models described the code at this commit)
+Sync commit: `cf4cd2e` (the models described the code at this commit)
 
 | Guard | Where | What happens without it |
 | --- | --- | --- |
