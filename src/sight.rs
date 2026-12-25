@@ -1,7 +1,7 @@
 //! Reads text from the picture on the screen. A small helper program does the
 //! work, so that the large system libraries it needs are never in this one.
 
-use crate::eyes::{Found, NO_SCREEN_PERMISSION, Still};
+use crate::eyes::{Found, NO_PICTURE, NO_SCREEN_PERMISSION, Still};
 use crate::mac::{self, Point, Rect};
 use std::process::{Command, Stdio};
 
@@ -24,8 +24,9 @@ pub fn read(area: Rect, window: Option<i64>, app: i32, hidden: i32) -> Result<Op
     }
     let numbers = [area.x, area.y, area.width, area.height].map(|v| v.round() as i64);
     let words = numbers.into_iter().chain([hidden.into()]).chain(window).map(|n| n.to_string());
-    let answer = helper().args(words).output().map(|o| o.stdout).unwrap_or_default();
-    let seen: Vec<Still> = serde_json::from_slice(&answer).unwrap_or_default();
+    // It ends with a problem when macOS gives no picture, or takes too long over it.
+    let answer = helper().args(words).output().ok().filter(|o| o.status.success()).ok_or(NO_PICTURE)?;
+    let seen: Vec<Still> = serde_json::from_slice(&answer.stdout).map_err(|_| NO_PICTURE)?;
     Ok(Found::still(seen, app))
 }
 

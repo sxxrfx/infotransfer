@@ -425,6 +425,18 @@ fn a_late_picture_says_nothing_over_a_newer_reading() {
 
 #[test]
 #[ignore = "needs the built app: sh app/build.sh"]
+fn a_picture_that_could_not_be_read_is_not_called_empty() {
+    let copy = Copy::start_with("blind", welcomed(), Some(("MacOS/Sight", "exit 1")));
+    copy.run(&["key", "down", &format!("pid={}", copy.app.id())]);
+    copy.until("the hint is up", |s| s["holding"] == true);
+    copy.run(&["draw", "100", "100", "200", "100"]);
+    copy.run(&["key", "up"]);
+    let state = copy.until("it says so", |s| !s["notice"].is_null());
+    assert_eq!(state["notice"], "The picture could not be read. Try again.");
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
 fn words_light_up_only_in_the_text_that_is_read() {
     let copy = Copy::start("other", welcomed());
     copy.run(&["key", "tap", &format!("pid={}", copy.practise())]);

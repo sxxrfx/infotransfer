@@ -15,6 +15,7 @@ pub const NO_SCREEN_PERMISSION: &str = "InfoTransfer needs your permission to se
 pub const PASSWORD: &str = "Passwords are never read aloud.";
 pub const NOTHING: &str = "There is no text to read here.";
 pub const EMPTY_BOX: &str = "There is no text in that box.";
+pub const NO_PICTURE: &str = "The picture could not be read. Try again.";
 
 type Refusal = &'static str;
 
