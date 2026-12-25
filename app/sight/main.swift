@@ -100,4 +100,6 @@ enum Look {
     }
 }
 
+// The app waits for this program, so it must end even when macOS does not answer.
+alarm(20)
 exit(await Look.run(CommandLine.arguments.dropFirst().compactMap(Double.init)))

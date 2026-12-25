@@ -36,7 +36,7 @@ final class App: NSObject, NSApplicationDelegate {
             return
         }
         if item == nil {
-            item = NSStatusBar.system.statusItem(withLength: 28)
+            item = NSStatusBar.system.statusItem(withLength: unseen ? 0 : 28)
             item?.button?.target = shared
             item?.button?.action = #selector(click)
         }
@@ -107,7 +107,9 @@ final class App: NSObject, NSApplicationDelegate {
             do { try data.write(to: URL(fileURLWithPath: path)) } catch { return ["error": error.localizedDescription] }
             return ["path": path]
         case "clipboard":
-            let board = NSPasteboard.general, hidden = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"].map { NSPasteboard.PasteboardType($0) }
+            // A test never sees what the user copied.
+            let board = unseen ? NSPasteboard(name: .init("app.infotransfer.test")) : .general
+            let hidden = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"].map { NSPasteboard.PasteboardType($0) }
             return ["hidden": board.availableType(from: hidden) != nil, "text": board.string(forType: .string) ?? NSNull()]
         case "practice": return windows.trial()
         case "draw":

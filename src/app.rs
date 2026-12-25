@@ -33,6 +33,8 @@ pub struct App {
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 static CORE: OnceLock<Arc<Core>> = OnceLock::new();
+/// From here on nothing is answered, so that a copy opened now runs itself.
+static CLOSING: AtomicBool = AtomicBool::new(false);
 /// Other apps are asked here, one question after the other.
 pub static EYES: LazyLock<Lane> = LazyLock::new(|| Lane::new(c"eyes"));
 
@@ -170,6 +172,7 @@ impl App {
     }
 
     fn quit(&mut self) {
+        CLOSING.store(true, SeqCst);
         self.drive(false).ok();
         mac::end(self.face.app);
         std::process::exit(0);
@@ -191,6 +194,10 @@ impl App {
         if !self.is_driving() {
             let mut child = Command::new(program);
             child.args([Path::new("serve"), Path::new("--embedded"), Path::new("--socket"), &socket]);
+            if self.unseen {
+                // It would draw a pointer of its own on the user's screen.
+                child.arg("--no-overlay");
+            }
             child.env("CUA_DRIVER_EMBEDDED", "1").env("CUA_DRIVER_HOST_BUNDLE_ID", "app.infotransfer.two");
             self.driver = Some(child.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?);
         }
@@ -251,6 +258,9 @@ fn read(found: Option<Found>, size: Option<Value>) -> Result<Value, String> {
 
 /// Runs one command, from the command line or from a window.
 pub fn answer(request: &Value) -> Value {
+    if CLOSING.load(SeqCst) {
+        return finish(Err("InfoTransfer is closing".into()));
+    }
     match command(request) {
         Some(answer) => finish(answer),
         None => CORE.get().map_or(Value::Null, |core| core.run(request)),
@@ -310,6 +320,7 @@ fn command(request: &Value) -> Option<Result<Value, String>> {
         "allow" => allow(text("what").unwrap_or("text")),
         "drive" => wait(move |app| app.drive(on != Some(false))).and_then(|answer| answer),
         "quit" => {
+            CLOSING.store(true, SeqCst);
             after(0.1, App::quit);
             done
         }

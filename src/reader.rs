@@ -31,8 +31,9 @@ enum Order {
     /// What to read, from which UTF-16 unit on, when it was asked for, and its turn.
     Read(Passage, usize, Instant, u64),
     /// More of the same, without stopping. For every UTF-16 unit of the old
-    /// text its place in the new one, when that is another text.
-    Grow(Passage, Option<Vec<usize>>, u64, Sender<bool>),
+    /// text its place in the new one, when that is another text. A reading that
+    /// has just ended goes on from the given unit, if there is one.
+    Grow(Passage, Option<Arc<Vec<usize>>>, Option<usize>, u64),
     Pause,
     Resume,
     Stop(u64),
@@ -43,8 +44,9 @@ enum Order {
 #[derive(Default)]
 struct Picture {
     passage: Option<Passage>,
-    /// Where the word heard last starts, also after the end.
+    /// Where the word heard last starts, also after the end, and in which text.
     at: usize,
+    page: Option<Arc<str>>,
     paused: bool,
     /// The sample at which this reading began.
     start: u64,
@@ -85,8 +87,9 @@ pub struct Snapshot {
     pub passage: Option<Passage>,
     /// Letters of the word being heard, in UTF-16 units of the whole text.
     pub word: Option<Range<usize>>,
-    /// Where the word heard last starts, also after the end.
+    /// Where the word heard last starts, also after the end, and in which text.
     pub at: usize,
+    pub page: Option<Arc<str>>,
     pub level: f32,
     pub notice: Option<String>,
     pub first_sound: Option<FirstSound>,
@@ -95,6 +98,8 @@ pub struct Snapshot {
 
 #[derive(Clone, Copy)]
 pub struct Timing {
+    /// How long the output may take to start; headphones without a wire need seconds.
+    pub start: Duration,
     /// How long the output may stay silent before it is opened again.
     pub patience: Duration,
     /// How long the voice stays in memory after a reading.
@@ -104,7 +109,7 @@ pub struct Timing {
 
 impl Default for Timing {
     fn default() -> Self {
-        Timing { patience: Duration::from_millis(1200), rest: Duration::from_secs(20), notice: Duration::from_secs(6) }
+        Timing { start: Duration::from_secs(5), patience: Duration::from_millis(1200), rest: Duration::from_secs(20), notice: Duration::from_secs(6) }
     }
 }
 
@@ -139,6 +144,7 @@ impl Reader {
         let mut worker = Worker {
             speaker,
             output: Some(output),
+            late: None,
             queue: queue.clone(),
             picture: picture.clone(),
             settings: settings.clone(),
@@ -156,6 +162,8 @@ impl Reader {
         Reader { orders, picture, queue, settings, timing, thread }
     }
 
+    /// What changes the picture sends its order before it lets go of the lock,
+    /// so that orders arrive in the order of the changes.
     fn order(&self, order: Order) {
         // The thread only ends when the app does.
         let _ = self.orders.send(order);
@@ -166,6 +174,11 @@ impl Reader {
         let mut picture = lock(&self.picture);
         picture.request += 1;
         picture.request
+    }
+
+    /// Counts readings and stops.
+    pub fn turn(&self) -> u64 {
+        lock(&self.picture).turn
     }
 
     pub fn is_current(&self, request: u64) -> bool {
@@ -190,13 +203,14 @@ impl Reader {
         }
     }
 
-    /// Reads a passage, from one of its UTF-16 units on.
-    pub fn read(&self, passage: Passage, from: usize) -> Result<(), String> {
-        self.read_since(Instant::now(), passage, from)
+    /// Reads a passage, from one of its UTF-16 units on, and gives its turn.
+    pub fn read(&self, passage: Passage, from: usize) -> Result<u64, String> {
+        self.read_since(Instant::now(), passage, from, None)
     }
 
-    /// The same, for a wish that is already a moment old.
-    pub fn read_since(&self, asked: Instant, passage: Passage, from: usize) -> Result<(), String> {
+    /// The same, for a wish that is already a moment old. If it belongs to a
+    /// turn, nothing may have been stopped or started since.
+    pub fn read_since(&self, asked: Instant, passage: Passage, from: usize, of: Option<u64>) -> Result<u64, String> {
         let problem = match passage.as_str() {
             text if text.trim().is_empty() => Some("There is no text to read here."),
             text if text.len() > TOO_LONG => Some("This text is too long to read in one go. Select a part of it."),
@@ -206,31 +220,34 @@ impl Reader {
             self.tell(problem);
             return Err(problem.into());
         }
-        let turn = {
-            let mut picture = lock(&self.picture);
-            picture.request += 1;
-            picture.turn += 1;
-            picture.notice = None;
-            picture.paused = false;
-            picture.passage = Some(passage.clone());
-            picture.at = from;
-            picture.start = u64::MAX;
-            picture.end = None;
-            picture.first_sound = None;
-            picture.turn
-        };
-        self.order(Order::Read(passage, from, asked, turn));
-        Ok(())
+        let mut picture = lock(&self.picture);
+        if of.is_some_and(|turn| turn != picture.turn) {
+            return Err("it was stopped meanwhile".into());
+        }
+        picture.request += 1;
+        picture.turn += 1;
+        picture.notice = None;
+        picture.paused = false;
+        picture.passage = Some(passage.clone());
+        (picture.at, picture.page) = (from, Some(passage.text.clone()));
+        picture.start = u64::MAX;
+        picture.end = None;
+        picture.first_sound = None;
+        self.order(Order::Read(passage, from, asked, picture.turn));
+        Ok(picture.turn)
     }
 
     /// Reads on to the end of a longer passage that holds this one. `places`
-    /// is needed when the longer one belongs to another text. Says whether the
-    /// reading was still going.
-    pub fn grow(&self, passage: Passage, places: Option<Vec<usize>>) -> bool {
-        let (done, wait) = channel();
-        let turn = lock(&self.picture).turn;
-        self.order(Order::Grow(passage, places, turn, done));
-        wait.recv_timeout(Duration::from_secs(3)).unwrap_or(false)
+    /// is needed when the longer one belongs to another text. `from` is where
+    /// to go on if the reading has ended meanwhile.
+    pub fn grow(&self, passage: Passage, places: Option<Arc<Vec<usize>>>, from: Option<usize>, turn: u64) {
+        self.order(Order::Grow(passage, places, from, turn));
+    }
+
+    /// Whether something is read, or about to be, and not paused.
+    pub fn is_going(&self) -> bool {
+        let picture = lock(&self.picture);
+        picture.passage.is_some() && !picture.paused
     }
 
     pub fn toggle(&self) {
@@ -257,7 +274,7 @@ impl Reader {
         let mut picture = lock(&self.picture);
         picture.request += 1;
         picture.turn += 1;
-        picture.passage = None;
+        (picture.passage, picture.page) = (None, None);
         picture.notice = None;
         picture.paused = false;
         self.queue.hold(true);
@@ -295,6 +312,7 @@ impl Reader {
             },
             passage: picture.passage.clone(),
             at: word.as_ref().map_or(picture.at, |w| w.start),
+            page: picture.page.clone(),
             word,
             level: if picture.paused { 0.0 } else { self.queue.level() },
             notice: picture.notice.as_ref().map(|n| n.0.clone()),
@@ -328,10 +346,14 @@ struct Session {
     ended: bool,
 }
 
+type Started = (Box<dyn Output>, Result<(), String>);
+
 struct Worker {
     speaker: Box<dyn Speaker>,
     /// Only missing while it is being started.
     output: Option<Box<dyn Output>>,
+    /// Where an output comes back that took too long to start.
+    late: Option<Receiver<Started>>,
     queue: Arc<Queue>,
     picture: Arc<Mutex<Picture>>,
     settings: Arc<Mutex<Settings>>,
@@ -356,6 +378,7 @@ impl Worker {
             let wait = match () {
                 _ if self.wants_to_speak() => Duration::ZERO,
                 _ if busy => Duration::from_millis(15),
+                _ if self.late.is_some() => Duration::from_secs(1),
                 _ if self.awake => self.timing.rest,
                 _ => Duration::from_secs(3600),
             };
@@ -384,9 +407,21 @@ impl Worker {
                     self.begin(passage, from, Some(Instant::now()));
                 }
             }
-            Order::Read(.., turn) | Order::Grow(.., turn, _) if turn != lock(&self.picture).turn => {}
-            Order::Grow(passage, places, _, done) => {
-                let _ = done.send(self.grow(passage, places));
+            Order::Read(.., turn) | Order::Grow(.., turn) if turn != lock(&self.picture).turn => {}
+            Order::Grow(passage, places, from, turn) => {
+                self.grow(passage.clone(), places);
+                if self.session.is_some() {
+                    return;
+                }
+                let Some(from) = from else { return };
+                let mut picture = lock(&self.picture);
+                if picture.turn != turn {
+                    return;
+                }
+                (picture.passage, picture.at) = (Some(passage.clone()), from);
+                drop(picture);
+                self.turn = turn;
+                self.begin(passage, from, None);
             }
             Order::Read(passage, from, asked, turn) => {
                 self.turn = turn;
@@ -397,7 +432,7 @@ impl Worker {
                         session.held = None;
                         self.publish_start();
                         self.speak();
-                        self.queue.hold(false);
+                        self.let_out();
                         self.start_output(|_| {});
                     }
                     _ => self.begin(passage, from, None),
@@ -413,7 +448,7 @@ impl Worker {
                 if let Some(session) = &mut self.session {
                     session.paused = false;
                     self.start_output(|_| {});
-                    self.queue.hold(false);
+                    self.let_out();
                 }
             }
             Order::Stop(turn) => self.end(turn),
@@ -430,6 +465,13 @@ impl Worker {
             }
             Order::Quit => {}
         }
+    }
+
+    /// Lets the sound out, unless the user stopped or paused it meanwhile. Both
+    /// hold it under the same lock, so nothing slips through in between.
+    fn let_out(&self) {
+        let picture = lock(&self.picture);
+        self.queue.hold(picture.paused || picture.turn != self.turn);
     }
 
     fn wake(&mut self) {
@@ -469,19 +511,19 @@ impl Worker {
             this.wake();
             this.speak();
         });
-        if self.session.is_some() {
-            self.queue.hold(held.is_some());
+        if self.session.is_some() && held.is_none() {
+            self.let_out();
         }
     }
 
     /// Goes on to the end of a longer passage. What is already in the queue stays.
-    fn grow(&mut self, passage: Passage, places: Option<Vec<usize>>) -> bool {
+    fn grow(&mut self, passage: Passage, places: Option<Arc<Vec<usize>>>) {
         let start = |at: usize| places.as_ref().map_or(at, |p| p.get(at).or(p.last()).copied().unwrap_or(at));
         let end = |at: usize| if at == 0 { start(0) } else { start(at - 1) + 1 };
         let settings = lock(&self.settings).clone();
         let mut picture = lock(&self.picture);
-        picture.at = start(picture.at);
-        let Some(session) = &mut self.session else { return false };
+        (picture.at, picture.page) = (start(picture.at), Some(passage.text.clone()));
+        let Some(session) = &mut self.session else { return };
         for (_, letters) in &mut picture.marks {
             *letters = start(letters.start)..end(letters.end);
         }
@@ -499,7 +541,6 @@ impl Worker {
         }
         session.parts = passage.parts(from);
         (session.next, session.from, session.ended, session.passage) = (0, said, false, passage);
-        true
     }
 
     fn publish_start(&self) {
@@ -511,31 +552,44 @@ impl Worker {
         picture.end = None;
     }
 
-    /// Starts the output, and does something else while it starts.
+    /// Starts the output, and does something else while it starts. The Mac's
+    /// sound system can hang; then this gives up, and `watch` says so.
     fn start_output(&mut self, meanwhile: impl FnOnce(&mut Self)) {
+        self.take_back();
         let Some(mut output) = self.output.take_if(|_| !self.running) else { return meanwhile(self) };
         self.queue.settle();
         self.alive = (self.queue.asked(), Instant::now());
         let queue = self.queue.clone();
-        let (output, started) = std::thread::scope(|scope| {
-            let starting = scope.spawn(move || {
-                hurry();
-                let started = output.start(&queue);
-                if started.is_err() {
-                    output.stop();
-                }
-                (output, started)
-            });
-            meanwhile(self);
-            starting.join().unwrap()
+        let (done, started) = channel();
+        std::thread::spawn(move || {
+            hurry();
+            let result = output.start(&queue);
+            if result.is_err() {
+                output.stop();
+            }
+            let _ = done.send((output, result));
         });
+        meanwhile(self);
+        let Ok((output, result)) = started.recv_timeout(self.timing.start) else {
+            self.late = Some(started);
+            return;
+        };
         // After an error `watch` tries once more before giving up.
-        if started.is_ok() {
+        if result.is_ok() {
             self.running = true;
             lock(&self.picture).delay = (output.delay().as_secs_f64() * RATE as f64) as u64;
         }
         self.output = Some(output);
     }
+
+    /// Stops an output that started too late, and keeps it for the next reading.
+    fn take_back(&mut self) {
+        if let Some(Ok((mut output, _))) = self.late.as_ref().map(Receiver::try_recv) {
+            output.stop();
+            (self.output, self.late) = (Some(output), None);
+        }
+    }
+
     fn stop_output(&mut self) {
         if let Some(output) = &mut self.output {
             output.stop();
@@ -601,6 +655,7 @@ impl Worker {
 
     /// Notices the end, a dead sound output, and long quiet.
     fn watch(&mut self) {
+        self.take_back();
         let asked = self.queue.asked();
         if asked != self.alive.0 {
             self.alive = (asked, Instant::now());
@@ -687,15 +742,20 @@ impl Worker {
         picture.marks.clear();
         picture.end = None;
         picture.asked = None;
+        // `paused` stays: a pause just before the end still counts if the reading grows.
         if picture.turn == turn {
             picture.passage = None;
-            picture.paused = false;
         }
     }
 
     fn fail(&mut self, problem: &str) {
         self.end(self.turn);
-        lock(&self.picture).notice = Some((problem.into(), Instant::now()));
+        let mut picture = lock(&self.picture);
+        // What went wrong before a newer reading must not hide that one.
+        if picture.turn == self.turn {
+            picture.notice = Some((problem.into(), Instant::now()));
+        }
+        drop(picture);
         (self.changed)();
     }
 }

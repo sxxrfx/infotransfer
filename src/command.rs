@@ -9,7 +9,7 @@ use crate::text::{Entry, length16};
 use serde_json::{Map, Value, json};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 /// Name, what it takes, what it does.
@@ -60,9 +60,13 @@ pub type Changed = Arc<dyn Fn() + Send + Sync>;
 /// What is being read, or was read last, and the page it is part of.
 struct Scope {
     id: u64,
+    /// The reader's turn. After a stop there is another one, and nothing to come back to.
+    turn: u64,
     /// The selection the reading was started with; the same one again means pause.
     asked: Option<String>,
     page: Page,
+    /// Where each letter of the text before is in `page`, until the reader counts in `page` too.
+    places: Weak<Vec<usize>>,
     /// Whether `page` is all there is, or only the piece known so far.
     whole: bool,
     /// The piece the user chose, and where the reading began.
@@ -81,7 +85,7 @@ impl Scope {
         let page = Page::new(text, &places(&request["heads"]));
         let at = byte_at(text, request["at"].as_u64().unwrap_or(0) as usize);
         let own = size.map_or(0..text.len(), |size| page.cut(at, size.min(Size::Paragraph)));
-        let mut scope = Scope { id: 0, asked: size.is_none().then(|| text.into()), whole: request["whole"] == true, start: own.start, own, size, pointed: size.is_some(), page };
+        let mut scope = Scope { id: 0, turn: 0, asked: size.is_none().then(|| text.into()), whole: request["whole"] == true, start: own.start, own, size, pointed: size.is_some(), places: Weak::new(), page };
         scope.settle();
         Ok(scope)
     }
@@ -124,7 +128,9 @@ fn size_name(size: Option<Size>) -> Value {
 pub struct Core {
     pub reader: Reader,
     scope: Mutex<Option<Scope>>,
-    store: Store,
+    /// Locked for as long as a change takes to reach the disk.
+    store: Mutex<Store>,
+    /// Never locked for long: the keyboard waits for it.
     settings: Mutex<Settings>,
     changed: Changed,
 }
@@ -161,7 +167,7 @@ impl Core {
         if let Some(repaired) = repaired {
             reader.tell(repaired);
         }
-        Core { reader, scope: Mutex::new(None), store, settings: Mutex::new(settings), changed }
+        Core { reader, scope: Mutex::new(None), store: Mutex::new(store), settings: Mutex::new(settings), changed }
     }
 
     pub fn settings(&self) -> MutexGuard<'_, Settings> {
@@ -169,7 +175,11 @@ impl Core {
     }
 
     fn scope(&self) -> MutexGuard<'_, Option<Scope>> {
-        self.scope.lock().unwrap_or_else(PoisonError::into_inner)
+        let mut scope = self.scope.lock().unwrap_or_else(PoisonError::into_inner);
+        if scope.as_ref().is_some_and(|scope| scope.turn != self.reader.turn()) {
+            *scope = None;
+        }
+        scope
     }
 
     /// Gets ready for a `read` that is likely to follow.
@@ -187,12 +197,14 @@ impl Core {
         let mut now = self.scope();
         let same = now.as_ref().is_some_and(|now| now.asked.is_some() && now.asked.as_deref() == request["text"].as_str());
         if request["tap"] == true && same && self.is_busy() {
-            self.reader.toggle();
+            if request["hushed"] != true {
+                self.reader.toggle();
+            }
             return Ok(Value::Null);
         }
         let mut scope = Scope::new(request)?;
         let waited = Duration::from_secs_f64(request["waited"].as_f64().unwrap_or(0.0).clamp(0.0, 60.0));
-        self.reader.read_since(Instant::now() - waited, scope.passage(scope.start), scope.start16())?;
+        scope.turn = self.reader.read_since(Instant::now() - waited, scope.passage(scope.start), scope.start16(), None)?;
         scope.id = now.as_ref().map_or(1, |now| now.id + 1);
         let id = scope.id;
         *now = Some(scope);
@@ -221,10 +233,10 @@ impl Core {
         scope.settle();
         let passage = scope.passage(scope.start);
         // A short heading can be over before the rest of its page is known.
-        let ended = scope.own.end;
-        if !self.reader.grow(passage.clone(), Some(found)) && passage.range.end > ended {
-            self.reader.read(passage, length16(&text[..ended]))?;
-        }
+        let on = (passage.range.end > scope.own.end).then(|| length16(&text[..scope.own.end]));
+        let found = Arc::new(found);
+        scope.places = Arc::downgrade(&found);
+        self.reader.grow(passage, Some(found), on, scope.turn);
         Ok(json!({ "sizes": scope.sizes().into_iter().map(size_name).collect::<Vec<_>>() }))
     }
 
@@ -235,30 +247,35 @@ impl Core {
         let sizes = scope.sizes();
         let old = sizes.iter().position(|s| *s == scope.size).ok_or("this text has no other sizes")?;
         let new = choose(&sizes, old)?;
-        let at = byte_at(&scope.page.text, self.reader.snapshot().at);
+        let (places, now) = (scope.places.upgrade(), self.reader.snapshot());
+        let counts_here = now.page.is_none_or(|page| Arc::ptr_eq(&page, &scope.page.text));
+        let at = places.filter(|_| !counts_here).map_or(now.at, |places| places.get(now.at).copied().unwrap_or(0));
+        let at = byte_at(&scope.page.text, at);
         let before = scope.passage(at).range;
         scope.size = sizes[new];
         let passage = scope.passage(at);
         let on = new > old && self.is_busy();
         let holds = passage.range.start <= before.start && passage.range.end >= before.end;
-        if on && holds && self.reader.grow(passage.clone(), None) {
+        let from = length16(&scope.page.text[..if on { at } else { passage.range.start }]);
+        scope.start = passage.range.start;
+        if on && holds {
+            self.reader.grow(passage, None, Some(from), scope.turn);
             self.reader.resume();
         } else {
-            let from = if on { at } else { passage.range.start };
-            self.reader.read(passage.clone(), length16(&scope.page.text[..from]))?;
+            scope.turn = self.reader.read_since(Instant::now(), passage, from, Some(scope.turn))?;
         }
-        scope.start = passage.range.start;
         Ok(json!({ "size": size_name(scope.size) }))
     }
 
     fn change(&self, edit: impl FnOnce(&Settings) -> Result<Settings, String>) -> Result<Value, String> {
-        let mut settings = self.settings();
-        let new = edit(&settings)?;
-        if new != *settings {
+        let store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let old = self.settings().clone();
+        let new = edit(&old)?;
+        if new != old {
             // The change counts at once, even if the disk is full.
-            *settings = new.clone();
+            *self.settings() = new.clone();
             self.reader.set(new.clone());
-            if let Err(problem) = self.store.save(&new) {
+            if let Err(problem) = store.save(&new) {
                 self.reader.tell("This change could not be saved, so it will be lost when InfoTransfer closes.");
                 return Err(format!("not saved: {problem}"));
             }
@@ -306,7 +323,6 @@ impl Core {
 
     pub fn stop(&self) {
         self.reader.stop();
-        *self.scope() = None;
     }
 
     fn answer(&self, request: &Value) -> Result<Value, String> {
@@ -324,9 +340,9 @@ impl Core {
                 self.resize(|all, _| all.iter().position(|s| size_name(*s) == name).ok_or(format!("{name} is not on offer here")))
             }
             "again" => {
-                let scope = self.scope();
-                let scope = scope.as_ref().ok_or("nothing has been read yet")?;
-                self.reader.read(scope.passage(scope.start), scope.start16())?;
+                let mut scope = self.scope();
+                let scope = scope.as_mut().ok_or("nothing has been read yet")?;
+                scope.turn = self.reader.read_since(Instant::now(), scope.passage(scope.start), scope.start16(), Some(scope.turn))?;
                 done
             }
             "pause" => {
@@ -497,6 +513,27 @@ mod tests {
     }
 
     #[test]
+    fn a_disk_that_hangs_holds_no_key_up() {
+        let (core, folder) = core("disk");
+        std::fs::create_dir_all(&folder).unwrap();
+        // Writing to a pipe waits until somebody reads from it.
+        let pipe = folder.join("settings.new.json");
+        assert!(std::process::Command::new("/usr/bin/mkfifo").arg(&pipe).status().unwrap().success());
+        let (give, seen) = std::sync::mpsc::channel();
+        std::thread::scope(|all| {
+            all.spawn(|| core.run(&json!({"do": "set", "speed": 1.5})));
+            all.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                give.send(core.settings().speed)
+            });
+            let speed = seen.recv_timeout(Duration::from_secs(1));
+            std::fs::read(&pipe).unwrap();
+            assert_eq!(speed, Ok(1.5));
+        });
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn settings_change_through_commands_and_stay() {
         let (core, folder) = core("set");
         assert_eq!(core.run(&json!({"do": "set", "speed": 1.5}))["settings"]["speed"], 1.5);
@@ -588,6 +625,25 @@ mod tests {
         assert_eq!(scope_of(&core).1, "page");
         assert_eq!(core.scope().as_ref().unwrap().start, 13, "it starts where the user points");
         assert_eq!(core.run(&json!({"do": "read", "text": "x", "size": "chapter"}))["ok"], false);
+    }
+
+    #[test]
+    fn a_stop_beats_a_change_of_size_that_is_under_way() {
+        let folder = std::env::temp_dir().join(format!("infotransfer-core-race-{}", std::process::id()));
+        let options = Options { folder, voice: "data".into(), first_version: None, silent: true };
+        let core = Core::new(options, Arc::new(|| ()));
+        let page = "The trees bloomed early this year, and nobody was ready for it. ".repeat(30);
+        for delay in 0..20 {
+            core.run(&json!({"do": "read", "text": page, "size": "sentence", "whole": true}));
+            core.run(&json!({"do": "wait", "for": "reading"}));
+            std::thread::scope(|all| {
+                all.spawn(|| core.run(&json!({"do": "size", "name": "page"})));
+                std::thread::sleep(Duration::from_micros(delay * 50));
+                core.stop();
+            });
+            std::thread::sleep(Duration::from_millis(5));
+            assert_eq!(core.state()["status"], "idle", "after {delay}");
+        }
     }
 
     #[test]

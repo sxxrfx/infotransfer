@@ -166,6 +166,30 @@ fn a_hanging_window_program_holds_nothing_up() {
 
 #[test]
 #[ignore = "needs the built app: sh app/build.sh"]
+fn a_tap_silences_it_even_when_the_app_in_front_hangs() {
+    let copy = Copy::start("tap", welcomed());
+    let window = copy.read_long()["window_pid"].clone();
+    shell(&format!("kill -STOP {window}"));
+    copy.run(&["key", "tap", &format!("pid={window}")]);
+    assert_eq!(copy.run(&["wait", "for=paused", "seconds=0.2"])["ok"], true);
+    // What that app answers in the end changes nothing.
+    assert_eq!(copy.run(&["wait", "for=reading", "seconds=6"])["ok"], false);
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
+fn a_tap_counts_when_the_release_of_the_one_before_got_lost() {
+    let copy = Copy::start("lost", welcomed());
+    copy.read_long();
+    let me = format!("pid={}", copy.app.id());
+    copy.run(&["key", "down", &me]);
+    sleep(Duration::from_millis(800));
+    copy.run(&["key", "tap", &me]);
+    assert_eq!(copy.run(&["wait", "for=paused", "seconds=1"])["ok"], true);
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
 fn opening_it_again_shows_the_settings_of_the_copy_that_runs() {
     let copy = Copy::start("again", welcomed());
     let start = Instant::now();
@@ -186,6 +210,19 @@ fn quitting_ends_both_programs() {
     assert!(copy.app.wait().unwrap().success());
     sleep(Duration::from_millis(300));
     assert!(!is_running(&window));
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
+fn opening_it_while_it_quits_leaves_a_copy_running() {
+    let mut copy = Copy::start("while", welcomed());
+    assert_eq!(copy.run(&["quit"])["ok"], true);
+    let next = Copy::program(&copy.folder).stdout(Stdio::null()).spawn().unwrap();
+    copy.app.wait().unwrap();
+    let old = std::mem::replace(&mut copy.app, next).id();
+    let state = copy.until("the new copy answers", |s| s["ok"] == true);
+    assert_ne!(state["pid"], old);
+    assert_eq!(state["pid"], copy.app.id());
 }
 
 fn the_keys_work(name: &str, key: &str) {

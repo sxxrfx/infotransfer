@@ -29,6 +29,7 @@ impl Speaker for Talker {
 struct Pretend {
     refuse: Arc<AtomicUsize>,
     dead: Arc<AtomicBool>,
+    hangs: Arc<AtomicBool>,
     starts: Arc<AtomicUsize>,
     going: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
     heard: Arc<Mutex<Vec<f32>>>,
@@ -36,6 +37,9 @@ struct Pretend {
 impl Output for Pretend {
     fn start(&mut self, queue: &Arc<Queue>) -> Result<(), String> {
         self.starts.fetch_add(1, SeqCst);
+        while self.hangs.load(SeqCst) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
         if self.refuse.load(SeqCst) > 0 {
             self.refuse.fetch_sub(1, SeqCst);
             return Err("refused".into());
@@ -67,17 +71,19 @@ struct Bench {
     reader: Reader,
     refuse: Arc<AtomicUsize>,
     dead: Arc<AtomicBool>,
+    hangs: Arc<AtomicBool>,
     starts: Arc<AtomicUsize>,
     heard: Arc<Mutex<Vec<f32>>>,
 }
 
 fn bench(slow: u64) -> Bench {
     let output = Pretend::default();
-    let (refuse, dead, starts, heard) = (output.refuse.clone(), output.dead.clone(), output.starts.clone(), output.heard.clone());
-    let timing = Timing { patience: Duration::from_millis(80), rest: Duration::from_millis(500), notice: Duration::from_millis(400) };
+    let (refuse, dead, hangs) = (output.refuse.clone(), output.dead.clone(), output.hangs.clone());
+    let (starts, heard) = (output.starts.clone(), output.heard.clone());
+    let timing = Timing { start: Duration::from_millis(200), patience: Duration::from_millis(80), rest: Duration::from_millis(500), notice: Duration::from_millis(400) };
     let speaker = Box::new(Talker { slow: Duration::from_millis(slow) });
     let reader = Reader::new(speaker, Box::new(output), Arc::new(Queue::new(false)), Settings::default(), timing, || {});
-    Bench { reader, refuse, dead, starts, heard }
+    Bench { reader, refuse, dead, hangs, starts, heard }
 }
 
 impl Bench {
@@ -97,9 +103,16 @@ impl Bench {
     }
 }
 
+impl Drop for Bench {
+    fn drop(&mut self) {
+        // The reader waits for its thread, also after a failed test.
+        self.hangs.store(false, SeqCst);
+    }
+}
+
 impl Reader {
     fn say(&self, text: &str) -> Result<(), String> {
-        self.read(Passage::all(text), 0)
+        self.read(Passage::all(text), 0).map(|_| ())
     }
 }
 
@@ -196,10 +209,10 @@ fn a_word_grows_into_its_page_without_a_break() {
     let passage = |range| Passage { text: page.clone(), range };
     b.reader.read(passage(12..15), 12).unwrap();
     b.wait("the word", |s| s.word == Some(12..15));
-    assert!(b.reader.grow(passage(7..26), None));
+    b.reader.grow(passage(7..26), None, None, b.reader.turn());
     assert_eq!(b.reader.snapshot().word, Some(12..15), "the word goes on");
     b.wait("the next word", |s| s.word == Some(16..19));
-    assert!(b.reader.grow(passage(0..38), None));
+    b.reader.grow(passage(0..38), None, None, b.reader.turn());
     b.wait("the last word", |s| s.word == Some(33..38));
     b.wait_for(Status::Idle);
     assert_eq!(b.reader.snapshot().at, 33);
@@ -217,11 +230,38 @@ fn a_selection_finds_its_place_in_the_page_while_it_is_read() {
     b.wait("the second word", |s| s.word == Some(4..9));
     let page = "one two three\n\nfour five";
     let places = crate::page::find_again("two three\nfour", page, 0);
-    assert!(b.reader.grow(Passage::all(page), places));
-    assert_eq!(b.reader.snapshot().word, Some(8..13));
+    b.reader.grow(Passage::all(page), places.map(Arc::new), None, b.reader.turn());
+    b.wait("the same word in the page", |s| s.word == Some(8..13));
     b.wait("the word after the selection", |s| s.word == Some(20..24));
     b.wait_for(Status::Idle);
-    assert!(!b.reader.grow(Passage::all(page), None), "an ended reading does not start again by itself");
+    b.reader.grow(Passage::all(page), None, None, b.reader.turn());
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(b.status(), Status::Idle, "an ended reading does not start again by itself");
+}
+
+#[test]
+fn a_heading_that_is_already_over_goes_on_into_its_page() {
+    let (b, page) = (bench(0), "Title\n\nzero one");
+    let title = || Passage { text: page.into(), range: 0..5 };
+    b.reader.read(title(), 0).unwrap();
+    b.wait_for(Status::Idle);
+    b.reader.grow(Passage::all(page), None, Some(7), b.reader.turn());
+    b.wait("the word after the title", |s| s.word == Some(7..11));
+
+    // Whoever paused just before the end still wants silence.
+    b.reader.read(title(), 0).unwrap();
+    b.wait_for(Status::Idle);
+    lock(&b.reader.picture).paused = true;
+    lock(&b.heard).clear();
+    b.reader.grow(Passage::all(page), None, Some(7), b.reader.turn());
+    b.wait_for(Status::Paused);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(lock(&b.heard).iter().all(|v| *v == 0.0));
+
+    b.reader.stop();
+    b.reader.grow(Passage::all(page), None, Some(7), b.reader.turn() - 1);
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(b.status(), Status::Idle, "what belongs to a stopped reading stays silent");
 }
 
 #[test]
@@ -237,6 +277,35 @@ fn stopping_is_silent_at_once_and_drops_late_work() {
     std::thread::sleep(Duration::from_millis(250));
     assert_eq!(b.status(), Status::Idle);
     assert!(lock(&b.heard).iter().all(|v| *v == 0.0), "a stopped reading must not be heard");
+}
+
+#[test]
+fn nothing_on_its_way_is_heard_after_a_stop_or_a_pause() {
+    for silence in [Reader::stop, Reader::pause] {
+        let b = bench(60);
+        // While the second paragraph is made, the first one is ready to be heard.
+        b.reader.say("one two.\n\nthree four.\n\nfive six.").unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        silence(&b.reader);
+        std::thread::sleep(Duration::from_millis(250));
+        assert!(lock(&b.heard).iter().all(|v| *v == 0.0));
+    }
+}
+
+#[test]
+fn an_output_that_never_starts_is_reported_and_holds_nothing_up() {
+    let b = bench(0);
+    b.hangs.store(true, SeqCst);
+    b.reader.say(LINE).unwrap();
+    b.wait("a notice", |s| s.notice.is_some() && s.status == Status::Idle);
+    b.reader.say(LINE).unwrap();
+    b.wait("the same notice again", |s| s.notice.is_some() && s.status == Status::Idle);
+    assert_eq!(b.starts.load(SeqCst), 1, "one start hangs, not one more for every try");
+    b.hangs.store(false, SeqCst);
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(lock(&b.heard).iter().all(|v| *v == 0.0), "it comes too late to be heard");
+    b.reader.say(LINE).unwrap();
+    b.wait_for(Status::Reading);
 }
 
 #[test]
@@ -330,4 +399,95 @@ fn a_long_text_flows_without_filling_memory() {
     let waiting = b.reader.queue.written() - b.reader.queue.taken();
     assert!(waiting <= crate::player::ROOM as u64);
     b.reader.stop();
+}
+
+/// One user who does things in a random order while the sound output fails in
+/// random ways. `Reading.tla` checks every order of a model; this checks some
+/// orders of the real thing.
+fn hurried_user(seed: u64) {
+    // As slow as the real voice is with a sentence, so that orders pile up.
+    let b = bench(20);
+    let mut state = seed + 1;
+    let mut below = |limit: u64| {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) % limit
+    };
+    let page: Arc<str> = "One two three. Four five six. Seven eight nine. Ten eleven twelve. ".repeat(4).into();
+    let passage = |end: usize| Passage { text: page.clone(), range: 0..end };
+    let (mut turn, mut done) = (0, Vec::new());
+    // Where silence has to begin in what was heard, and whether the user asked for it.
+    let mut silent: Option<(usize, bool)> = None;
+    // A reading that is over may still go on.
+    let mut grown = false;
+    let heard = || lock(&b.heard).len();
+    // One round of the output may be under way, and stopping fades out for 8 ms.
+    let settled = RATE / 100 + RATE / 125;
+
+    for _ in 0..40 {
+        let what = ["read", "read", "pause", "resume", "toggle", "stop", "around", "more", "speed", "prepare", "dead", "refuse", "hang", "wait"][below(14) as usize];
+        done.push(what);
+        let going = b.reader.is_going();
+        let hush = |silent: Option<(usize, bool)>| Some((silent.map_or_else(heard, |s| s.0), true));
+        match what {
+            "read" => {
+                turn = b.reader.read(passage([3, 14, 66][below(3) as usize]), 0).unwrap();
+                (silent, grown) = (None, false);
+            }
+            "pause" => {
+                b.reader.pause();
+                silent = hush(silent);
+            }
+            "stop" => {
+                b.reader.stop();
+                silent = hush(silent);
+            }
+            "toggle" => {
+                b.reader.toggle();
+                silent = if going { hush(silent) } else { None };
+            }
+            "resume" => {
+                b.reader.resume();
+                silent = silent.filter(|_| b.status() == Status::Idle);
+            }
+            // The page is found: a reading that is over goes on, one that was paused or stopped does not.
+            "around" if turn > 0 => {
+                grown = true;
+                b.reader.grow(passage(page.len()), None, Some(4), turn);
+                silent = silent.filter(|s| s.1);
+            }
+            "more" if b.reader.turn() == turn && b.status() != Status::Idle => {
+                b.reader.grow(passage(page.len()), None, Some(4), turn);
+                b.reader.resume();
+                silent = None;
+            }
+            "speed" => b.reader.set(Settings { speed: 1.0 + below(10) as f32 / 10.0, ..Settings::default() }),
+            "prepare" => b.reader.prepare(passage(14), 0),
+            "dead" => b.dead.store(below(2) == 0, SeqCst),
+            "refuse" => b.refuse.store(below(3) as usize, SeqCst),
+            "hang" => b.hangs.store(below(3) == 0, SeqCst),
+            "wait" => std::thread::sleep(Duration::from_millis(below(60))),
+            _ => {}
+        }
+        std::thread::sleep(Duration::from_millis([0, 0, 5, 40][below(4) as usize]));
+        if silent.is_none() && !grown && b.status() == Status::Idle {
+            silent = Some((heard(), false));
+        }
+        if let Some((from, _)) = silent {
+            let heard = lock(&b.heard);
+            assert!(heard.iter().skip(from + settled).all(|v| *v == 0.0), "sound after silence was due; seed {seed}, {done:?}");
+        }
+    }
+    let from = heard();
+    b.wait(&format!("sound, or no more talk of it; seed {seed}, {done:?}"), |now| {
+        matches!(now.status, Status::Idle | Status::Paused) || lock(&b.heard).iter().skip(from).any(|v| *v != 0.0)
+    });
+}
+
+#[test]
+fn in_any_order_a_stop_is_silent_and_a_reading_is_heard() {
+    std::thread::scope(|all| {
+        for group in 0..24 {
+            all.spawn(move || (0..4).for_each(|n| hurried_user(group * 1000 + n)));
+        }
+    });
 }

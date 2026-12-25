@@ -2,30 +2,49 @@
 
 use crate::command::{folder, help, parse};
 use serde_json::{Value, json};
-use std::fs::{self, Permissions};
+use std::fs::{self, File, Permissions, TryLockError};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const NAME: &str = "control.sock";
 
-fn ask(folder: &Path, request: &Value) -> io::Result<Value> {
+fn ask(folder: &Path, request: &Value, patience: Option<Duration>) -> io::Result<Value> {
     let mut stream = UnixStream::connect(folder.join(NAME))?;
+    stream.set_read_timeout(patience)?;
     writeln!(stream, "{request}")?;
     let mut answer = String::new();
     BufReader::new(stream).read_line(&mut answer)?;
     serde_json::from_str(&answer).map_err(io::Error::other)
 }
 
-/// Opens the socket, unless another copy of the app already answers there.
+/// Opens the socket, unless another copy of the app runs. That one opens its
+/// settings instead. macOS frees the lock file when a copy ends, however it ends.
 pub fn open(folder: &Path) -> io::Result<UnixListener> {
-    if ask(folder, &json!({ "do": "show", "window": "settings" })).is_ok() {
-        return Err(io::ErrorKind::AddrInUse.into());
-    }
     fs::create_dir_all(folder)?;
     fs::set_permissions(folder, Permissions::from_mode(0o700))?;
+    let lock = File::create(folder.join("running.lock"))?;
+    let until = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < until {
+        match lock.try_lock() {
+            Ok(()) => return listener(folder, lock),
+            Err(TryLockError::Error(problem)) => return Err(problem),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        // A copy that is just starting or closing does not answer yet or any more.
+        if ask(folder, &json!({ "do": "show", "window": "settings" }), Some(Duration::from_secs(5))).is_ok_and(|answer| answer["ok"] == true) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Err(io::ErrorKind::AddrInUse.into())
+}
+
+fn listener(folder: &Path, lock: File) -> io::Result<UnixListener> {
+    // Kept until the app ends.
+    std::mem::forget(lock);
     let path = folder.join(NAME);
     let _ = fs::remove_file(&path);
     let listener = UnixListener::bind(&path)?;
@@ -61,7 +80,7 @@ pub fn command_line(words: &[String]) -> i32 {
         if let Some(path) = request["path"].as_str() {
             request["path"] = json!(std::path::absolute(path).map_err(|e| e.to_string())?);
         }
-        match ask(&folder(), &request) {
+        match ask(&folder(), &request, None) {
             Err(_) if request["do"] == "help" => Ok(help()),
             answer => answer.map_err(|_| "InfoTransfer is not open".to_string()),
         }
@@ -69,4 +88,31 @@ pub fn command_line(words: &[String]) -> i32 {
     let answer = answer.unwrap_or_else(|problem| json!({ "ok": false, "error": problem }));
     let _ = writeln!(io::stdout(), "{answer:#}");
     i32::from(answer["ok"] != true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Barrier;
+
+    #[test]
+    fn of_copies_that_are_opened_at_once_only_one_runs() {
+        for round in 0..20 {
+            let folder = std::env::temp_dir().join(format!("infotransfer-line-{round}-{}", std::process::id()));
+            let together = Barrier::new(4);
+            let open = || {
+                together.wait();
+                let line = open(&folder)?;
+                std::thread::spawn(move || listen(line, |_| json!({ "ok": true })));
+                io::Result::Ok(())
+            };
+            let running = std::thread::scope(|all| {
+                let copies = [(); 4].map(|()| all.spawn(open));
+                copies.into_iter().map(|copy| copy.join().unwrap()).filter(Result::is_ok).count()
+            });
+            assert_eq!(running, 1);
+            assert!(ask(&folder, &json!({ "do": "state" }), None).is_ok(), "the one that runs is the one that answers");
+            fs::remove_dir_all(&folder).unwrap();
+        }
+    }
 }

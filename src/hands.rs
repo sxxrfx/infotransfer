@@ -28,6 +28,8 @@ pub struct Hands {
     since: u64,
     let_go: u64,
     seen: Seen,
+    /// This tap has paused a reading already.
+    hushed: bool,
     /// The key was used in one of our own windows.
     inside: bool,
     /// The key is held long enough to show what else it can do.
@@ -156,10 +158,8 @@ impl App {
         self.refresh();
     }
 
+    /// Also when it was held already: then macOS lost the release.
     fn down(&mut self, event: Event, other: Option<i32>) {
-        if self.hands.held {
-            return;
-        }
         self.hands = Hands { request: self.core.reader.begin(), reading: self.hands.reading.take(), held: true, since: event.at, ..Default::default() };
         self.core.reader.wake();
         let (number, size, own) = (self.hands.request, self.core.settings().begin, self.face.app);
@@ -207,17 +207,25 @@ impl App {
             return self.cancel();
         }
         (self.hands.released, self.hands.let_go) = (true, at);
+        // Silence at once. The app in front may take long to say what is selected.
+        if self.core.reader.is_going() {
+            self.core.reader.pause();
+            self.hands.hushed = true;
+        }
         self.act();
         self.refresh();
     }
 
     /// Escape, or an arrow while the key is held.
-    fn use_key(&mut self, command: &str) {
+    fn use_key(&mut self, command: &'static str) {
+        // Another speed is written to the disk, and Escape must not wait for that.
+        static CHANGES: LazyLock<Lane> = LazyLock::new(|| Lane::new(c"changes"));
         if command == "stop" {
             return self.stop();
         }
         (self.hands.used, self.hands.holding, self.hands.seen) = (true, true, Seen::Nothing);
-        self.core.run(&json!({ "do": command }));
+        let core = self.core.clone();
+        CHANGES.run(move || _ = core.run(&json!({ "do": command })));
         self.refresh();
     }
 
@@ -229,6 +237,7 @@ impl App {
         self.hands.released = false;
         match std::mem::take(&mut self.hands.seen) {
             Seen::Text(found) => self.read(found, None, true),
+            _ if self.hands.hushed => {}
             _ if self.core.is_busy() => self.core.reader.toggle(),
             Seen::Refused(refusal) => self.tell(refusal),
             _ if self.hands.inside => {}
@@ -247,6 +256,7 @@ impl App {
         let waited = if tap { seconds(self.hands.let_go, mac::now()) } else { 0.0 };
         request["do"] = json!("read");
         (request["tap"], request["request"], request["waited"]) = (json!(tap), json!(self.hands.request), json!(waited));
+        request["hushed"] = json!(self.hands.hushed);
         let answer = self.core.run(&request);
         let Some(id) = answer["reading"].as_u64() else { return };
         self.hands.reading = Some(found.clone());

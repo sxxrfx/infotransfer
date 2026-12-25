@@ -171,9 +171,10 @@ impl Queue {
         let mut taken = self.taken.load(Relaxed);
         let mut past = self.past.load(Relaxed);
         let mut gain = f32::from_bits(self.gain.load(Relaxed));
-        // New sound begins softly by itself; only going on after a pause needs the ramp.
-        if taken == skip && !self.hold.load(Relaxed) {
-            gain = 1.0;
+        // New sound begins softly by itself; only going on after a pause needs
+        // the ramp. New sound that is held is not heard at all.
+        if taken == skip {
+            gain = if self.hold.load(Relaxed) { 0.0 } else { 1.0 };
         }
         let mut sum = 0.0;
         let mut loud = None;
