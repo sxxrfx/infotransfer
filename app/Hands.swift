@@ -68,7 +68,7 @@ enum Hands {
         let fn = Core.state.settings.key == "fn"
         guard event.keyCode == (fn ? kVK_Function : kVK_RightOption) else { return held ? cancel() : () }
         let flags = event.modifierFlags.intersection([.shift, .control, .option, .command, .function])
-        if flags.isEmpty { up() } else if flags == (fn ? .function : .option) { down() } else { cancel() }
+        if flags.isEmpty { up(at: event.timestamp) } else if flags == (fn ? .function : .option) { down() } else { cancel() }
     }
 
     /// Nothing on its way may start any more.
@@ -102,15 +102,15 @@ enum Hands {
         Stage.refresh()
     }
 
-    static func up() {
+    static func up(at time: TimeInterval = CACurrentMediaTime()) {
         guard held else { return }
         // A slow tap is still a tap; a long look at the hint is not.
-        let tapped = !used && (!isHolding || CACurrentMediaTime() - since < 0.7)
+        let tapped = !used && (!isHolding || time - since < 0.7)
         (held, isHolding) = (false, false)
         if Veil.shared.isDrawing { return Stage.refresh() }
         guard tapped else { return cancel() }
         Veil.shared.hide()
-        (released, letGo) = (true, CACurrentMediaTime())
+        (released, letGo) = (true, time)
         act()
         Stage.refresh()
     }

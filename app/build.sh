@@ -8,7 +8,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 swift="swiftc -swift-version 5 -Osize -wmo -gnone -target arm64-apple-macos14.0 -Xlinker -dead_strip"
 $swift -module-name InfoTransfer -import-objc-header app/core.h app/*.swift target/release/libinfotransfer.a \
-  -framework AudioToolbox -framework Accelerate -o "$app/Contents/MacOS/InfoTransfer" &
+  -framework AudioToolbox -framework CoreAudio -framework Accelerate -o "$app/Contents/MacOS/InfoTransfer" &
 $swift -module-name Sight app/Block.swift app/sight/main.swift -o "$app/Contents/MacOS/Sight"
 wait $!
 strip -x "$app/Contents/MacOS/"*

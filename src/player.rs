@@ -3,7 +3,7 @@
 
 use crate::voice::RATE;
 use std::ffi::c_void;
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 use std::time::Instant;
@@ -97,13 +97,20 @@ impl Queue {
     /// no locks, no memory, no waiting.
     pub fn fill(&self, out: &mut [f32]) {
         const RAMP: f32 = 1.0 / (RATE as f32 * 0.008);
+        // 50 dB below the loudest sound there can be.
+        const AUDIBLE: f32 = 0.003_162;
         self.asked.fetch_add(1, Relaxed);
         let written = self.written.load(Acquire);
         let skip = self.skip.load(Acquire);
         let mut taken = self.taken.load(Relaxed);
         let mut gain = f32::from_bits(self.gain.load(Relaxed));
+        // New sound begins softly by itself; only going on after a pause needs the ramp.
+        if taken == skip && !self.hold.load(Relaxed) {
+            gain = 1.0;
+        }
         let mut sum = 0.0;
-        for v in out.iter_mut() {
+        let mut loud = None;
+        for (i, v) in out.iter_mut().enumerate() {
             // Dropped sound fades out first, so that stopping never clicks.
             let dropped = taken < skip;
             let target = if dropped || self.hold.load(Relaxed) { 0.0 } else { 1.0 };
@@ -117,9 +124,14 @@ impl Queue {
                 taken += 1;
             }
             sum += *v * *v;
+            if loud.is_none() && v.abs() > AUDIBLE {
+                loud = Some(i);
+            }
         }
-        if sum > 1e-5 && self.first.load(Relaxed) == 0 {
-            self.first.store((self.born.elapsed().as_micros() as u64).max(1), Release);
+        if let Some(i) = loud
+            && self.first.load(Relaxed) == 0
+        {
+            self.first.store(self.born.elapsed().as_micros() as u64 + (i * 1_000_000 / RATE) as u64 + 1, Release);
         }
         self.taken.store(taken, Release);
         self.gain.store(gain.to_bits(), Relaxed);
@@ -191,6 +203,11 @@ unsafe extern "C" {
     fn AudioOutputUnitStop(unit: *mut c_void) -> i32;
 }
 
+#[link(name = "CoreAudio", kind = "framework")]
+unsafe extern "C" {
+    fn AudioObjectGetPropertyData(object: u32, address: *const [u32; 3], more: u32, extra: *const c_void, size: *mut u32, data: *mut c_void) -> i32;
+}
+
 const fn code(text: &[u8; 4]) -> u32 {
     u32::from_be_bytes(*text)
 }
@@ -206,6 +223,28 @@ extern "C" fn render(context: *mut c_void, _: *mut u32, _: *const c_void, _: u32
         }
     }
     0
+}
+
+/// Seconds between handing over a sample and hearing it.
+unsafe fn delay(unit: *mut c_void) -> f32 {
+    const LATENCY: u32 = code(b"ltnc");
+    // SAFETY: every call writes at most `size` bytes into a value of that size.
+    unsafe {
+        let read = |id: u32| {
+            let (mut value, mut size) = (0u32, 4u32);
+            AudioUnitGetProperty(unit, id, 2, 0, (&raw mut value).cast(), &mut size);
+            value
+        };
+        let seconds = |id: u32, scope: u32| {
+            let (mut value, mut size) = (0f64, 8u32);
+            AudioUnitGetProperty(unit, id, scope, 0, (&raw mut value).cast(), &mut size);
+            value as f32
+        };
+        let (mut stream, mut size) = (0u32, 4u32);
+        AudioObjectGetPropertyData(read(code(b"stm#")), &[LATENCY, code(b"glob"), 0], 0, null(), &mut size, (&raw mut stream).cast());
+        let frames = stream + read(LATENCY) + read(code(b"fsiz")) + read(code(b"saft"));
+        (frames as f32 / seconds(2, 2).max(8000.0) + seconds(12, 0)).min(0.5)
+    }
 }
 
 /// The Mac's current sound output; macOS moves it when the user picks another.
@@ -248,17 +287,13 @@ impl Output for Speakers {
             let set = |id, data: *const c_void, size| AudioUnitSetProperty(unit, id, 1, 0, data, size as u32);
             fail("format", set(8, (&raw const format).cast(), size_of::<Format>()))?;
             fail("callback", set(23, (&raw const callback).cast(), size_of::<Callback>()))?;
+            // Ask for 128 samples at a time: with the usual 512 every reading starts
+            // 12 ms later. An output that cannot do this keeps its own step.
+            let step = 128u32;
+            AudioUnitSetProperty(unit, code(b"fsiz"), 0, 0, (&raw const step).cast(), 4);
             fail("prepare", AudioUnitInitialize(unit))?;
             fail("start", AudioOutputUnitStart(unit))?;
-            let read = |id: &[u8; 4]| {
-                let (mut frames, mut size) = (0u32, 4u32);
-                AudioUnitGetProperty(unit, code(id), 2, 0, (&raw mut frames).cast(), &mut size);
-                frames as f32
-            };
-            let (mut rate, mut size) = (0f64, 8u32);
-            AudioUnitGetProperty(unit, 2, 2, 0, (&raw mut rate).cast(), &mut size);
-            let frames = read(b"ltnc") + read(b"fsiz") + read(b"saft");
-            self.delay = (frames / rate.max(8000.0) as f32).min(0.5);
+            self.delay = delay(unit);
         }
         Ok(())
     }

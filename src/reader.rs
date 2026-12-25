@@ -599,7 +599,8 @@ impl Worker {
         if let Some(at) = self.queue.heard_at() {
             let mut picture = lock(&self.picture);
             if let Some(asked) = picture.asked.take() {
-                picture.first_sound = Some(at.saturating_duration_since(asked));
+                let delay = Duration::from_secs_f64(picture.delay as f64 / RATE as f64);
+                picture.first_sound = Some(at.saturating_duration_since(asked) + delay);
                 drop(picture);
                 (self.changed)();
             }
