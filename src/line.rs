@@ -1,6 +1,7 @@
 //! The control line: a socket in the app's own folder that only this user can open.
 
 use crate::command::{folder, help, parse};
+use crate::reader::TOO_LONG;
 use serde_json::{Value, json};
 use std::fs::{self, File, Permissions, TryLockError};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -11,8 +12,14 @@ use std::time::{Duration, Instant};
 
 const NAME: &str = "control.sock";
 
+/// Longer requests are not read to the end. A text may be shorter still.
+const LONGEST: u64 = 16_000_000;
+
 fn ask(folder: &Path, request: &Value, patience: Option<Duration>) -> io::Result<Value> {
-    let mut stream = UnixStream::connect(folder.join(NAME))?;
+    ask_through(UnixStream::connect(folder.join(NAME))?, request, patience)
+}
+
+fn ask_through(mut stream: UnixStream, request: &Value, patience: Option<Duration>) -> io::Result<Value> {
     stream.set_read_timeout(patience)?;
     writeln!(stream, "{request}")?;
     let mut answer = String::new();
@@ -58,7 +65,7 @@ pub fn listen(listener: UnixListener, run: fn(&Value) -> Value) {
         std::thread::spawn(move || {
             let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
             let mut line = String::new();
-            let read = BufReader::new((&stream).take(4_000_000)).read_line(&mut line);
+            let read = BufReader::new((&stream).take(LONGEST)).read_line(&mut line);
             let answer = match read.map(|_| serde_json::from_str::<Value>(&line)) {
                 Ok(Ok(request)) => run(&request),
                 _ => json!({ "ok": false, "error": "send one line of JSON" }),
@@ -72,17 +79,20 @@ pub fn listen(listener: UnixListener, run: fn(&Value) -> Value) {
 pub fn command_line(words: &[String]) -> i32 {
     let answer = parse(words).and_then(|mut request| {
         if request["text"] == "-" {
-            let mut text = String::new();
-            io::stdin().read_to_string(&mut text).map_err(|e| e.to_string())?;
+            let mut text = Vec::new();
+            // What is cut off here is far beyond the length that can be read.
+            io::stdin().take(TOO_LONG as u64 + 4).read_to_end(&mut text).map_err(|e| e.to_string())?;
+            let text = String::from_utf8_lossy(&text);
             request["text"] = json!(text);
         }
         // The app has another current folder.
         if let Some(path) = request["path"].as_str() {
             request["path"] = json!(std::path::absolute(path).map_err(|e| e.to_string())?);
         }
-        match ask(&folder(), &request, None) {
+        match UnixStream::connect(folder().join(NAME)) {
             Err(_) if request["do"] == "help" => Ok(help()),
-            answer => answer.map_err(|_| "InfoTransfer is not open".to_string()),
+            Err(_) => Err("InfoTransfer is not open".into()),
+            Ok(stream) => ask_through(stream, &request, None).map_err(|_| "InfoTransfer closed before it answered".into()),
         }
     });
     let answer = answer.unwrap_or_else(|problem| json!({ "ok": false, "error": problem }));

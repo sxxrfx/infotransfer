@@ -126,7 +126,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-const TOO_LONG: usize = 2_000_000;
+/// The longest text, in bytes. That is more than a day of listening.
+pub const TOO_LONG: usize = 2_000_000;
 
 impl Reader {
     /// `changed` is called whenever the snapshot is worth looking at again.
