@@ -1,6 +1,7 @@
 //! The few parts of macOS that the resident program uses. None of them is AppKit.
 
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::ffi::{c_char, c_void};
 use std::ops::Range;
 use std::ptr::null;
@@ -479,7 +480,12 @@ pub fn keystroke(kind: u32, code: i64, flags: u64) -> Option<Event> {
     }
 }
 
-type Call = (fn(Event) -> bool, std::cell::Cell<Raw>);
+struct Call {
+    call: fn(Event) -> bool,
+    port: Cell<Raw>,
+    /// macOS says that a tap is off also when this program turned it off.
+    on: Cell<bool>,
+}
 
 /// Watches the keyboard or the pointer in every app.
 pub struct Tap {
@@ -493,26 +499,27 @@ impl Tap {
     pub fn new(kinds: &[u32], takes: bool, call: fn(Event) -> bool) -> Option<Tap> {
         extern "C" fn pass(_: Raw, kind: u32, event: Raw, context: *mut c_void) -> Raw {
             // SAFETY: `context` is the box that lives as long as the tap.
-            let (call, port) = unsafe { &*context.cast::<Call>() };
+            let this = unsafe { &*context.cast::<Call>() };
             const SWITCHED_OFF: u32 = 0xFFFF_FFFE;
             if kind >= SWITCHED_OFF {
                 // SAFETY: the port is alive while its function is called.
-                unsafe { CGEventTapEnable(port.get(), true) };
+                unsafe { CGEventTapEnable(this.port.get(), this.on.get()) };
                 return event;
             }
-            if call(describe(kind, event)) { null() } else { event }
+            if (this.call)(describe(kind, event)) { null() } else { event }
         }
-        let call = Box::new((call, std::cell::Cell::new(null())));
+        let call = Box::new(Call { call, port: Cell::new(null()), on: Cell::new(true) });
         let events = kinds.iter().fold(0, |all, kind| all | 1 << kind);
         // SAFETY: the context lives in the `Tap`, which ends the port first.
         unsafe {
             let port = Ref::own(CGEventTapCreate(1, 0, u32::from(!takes), events, pass, (&raw const *call).cast_mut().cast()))?;
-            call.1.set(port.0);
+            call.port.set(port.0);
             listen(&port);
             Some(Tap { port, call })
         }
     }
     pub fn turn(&self, on: bool) {
+        self.call.on.set(on);
         // SAFETY: the port is alive.
         unsafe { CGEventTapEnable(self.port.0, on) };
     }
@@ -522,7 +529,7 @@ impl Drop for Tap {
     fn drop(&mut self) {
         // SAFETY: after this the function is not called any more.
         unsafe { CFMachPortInvalidate(self.port.0) };
-        self.call.1.set(null());
+        self.call.port.set(null());
     }
 }
 
@@ -674,5 +681,32 @@ mod tests {
     #[test]
     fn the_memory_in_use_is_believable() {
         assert!((0.5..500.0).contains(&memory_mb()), "{}", memory_mb());
+    }
+
+    #[test]
+    fn a_tap_that_is_turned_off_stays_off() {
+        unsafe extern "C" {
+            fn CGEventTapIsEnabled(tap: Raw) -> bool;
+            fn CFRunLoopRunInMode(mode: Raw, seconds: f64, once: u8) -> i32;
+            fn CFRunLoopGetCurrent() -> Raw;
+            static kCFRunLoopDefaultMode: Raw;
+        }
+        // Only what a drawing tablet's pen does, so that nothing of the user's is held up.
+        const PEN: u32 = 24;
+        if !may_see_text() {
+            return eprintln!("skipped: macOS lets this program watch no keys");
+        }
+        let tap = Tap::new(&[PEN], true, |_| false).unwrap();
+        // SAFETY: plain calls with a port that is alive.
+        unsafe {
+            // Tests do not run on the main thread, so this one looks after the port.
+            let source = Ref::own(CFMachPortCreateRunLoopSource(null(), tap.port.0, 0)).unwrap();
+            CFRunLoopAddSource(CFRunLoopGetCurrent(), source.0, kCFRunLoopCommonModes);
+            for on in [false, true, false, false] {
+                tap.turn(on);
+                (0..10).for_each(|_| _ = CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, 0));
+                assert_eq!(CGEventTapIsEnabled(tap.port.0), on);
+            }
+        }
     }
 }
