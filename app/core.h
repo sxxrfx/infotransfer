@@ -12,3 +12,4 @@ uint64_t it_begin(void);
 bool it_is_current(uint64_t request);
 void it_prepare(const char *text);
 int it_command_line(void);
+const char *it_folder(void);

@@ -43,12 +43,15 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
 const SAMPLE: &str = "This is how fast I will read to you.\n\nAnd that was the silence between two paragraphs.";
 
 pub type Native = Box<dyn Fn(&Value) -> Value + Send + Sync>;
+/// Called whenever the windows should look again.
+pub type Changed = Arc<dyn Fn() + Send + Sync>;
 
 pub struct Core {
     pub reader: Reader,
     store: Store,
     settings: Mutex<Settings>,
     native: Native,
+    changed: Changed,
 }
 
 pub struct Options {
@@ -61,7 +64,7 @@ pub struct Options {
 }
 
 impl Core {
-    pub fn new(options: Options, native: Native, changed: impl Fn() + Send + 'static) -> Self {
+    pub fn new(options: Options, native: Native, changed: Changed) -> Self {
         let store = Store::new(&options.folder);
         let (mut settings, repaired) = store.load();
         let fresh = settings == Settings::default() && !options.folder.join("settings.json").exists();
@@ -75,12 +78,15 @@ impl Core {
             queue,
             settings.clone(),
             Timing::default(),
-            changed,
+            {
+                let changed = changed.clone();
+                move || changed()
+            },
         );
         if let Some(repaired) = repaired {
             reader.tell(repaired);
         }
-        Core { reader, store, settings: Mutex::new(settings), native }
+        Core { reader, store, settings: Mutex::new(settings), native, changed }
     }
 
     fn settings(&self) -> MutexGuard<'_, Settings> {
@@ -123,7 +129,11 @@ impl Core {
 
     /// Runs one command, such as `{"do": "read", "text": "Hello"}`.
     pub fn run(&self, request: &Value) -> Value {
-        match self.answer(request) {
+        let answer = self.answer(request);
+        if !matches!(request["do"].as_str(), Some("state" | "wait" | "help")) {
+            (self.changed)();
+        }
+        match answer {
             Ok(Value::Object(mut answer)) => {
                 answer.entry("ok").or_insert(json!(true));
                 Value::Object(answer)
@@ -304,7 +314,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("infotransfer-core-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let options = Options { folder: folder.clone(), voice: folder.clone(), first_version: None, silent: true };
-        (Core::new(options, Box::new(|_| json!({ "ok": true })), || {}), folder)
+        (Core::new(options, Box::new(|_| json!({ "ok": true })), Arc::new(|| {})), folder)
     }
 
     #[test]

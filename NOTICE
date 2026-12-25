@@ -1,0 +1,4 @@
+InfoTransfer reads with the voice "Heart" from Paradee-8M v1.2 (Apache License 2.0),
+which was made from Kokoro-82M (Apache License 2.0).
+Its pronunciations were learned from the word lists of Misaki (Apache License 2.0).
+The voice's numbers and the word lists were changed into this app's own file formats.

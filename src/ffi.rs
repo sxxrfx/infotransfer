@@ -53,7 +53,7 @@ pub unsafe extern "C" fn it_start(
     // SAFETY: promised by the caller.
     let voice = unsafe { borrow(voice) }.into();
     let options = Options { folder, voice, first_version: first_version(), silent };
-    let core = Arc::new(Core::new(options, Box::new(ask), move || changed()));
+    let core = Arc::new(Core::new(options, Box::new(ask), Arc::new(move || changed())));
     if CORE.set(core.clone()).is_err() {
         return 1;
     }
@@ -139,4 +139,11 @@ pub unsafe extern "C" fn it_prepare(text: *const c_char) {
 pub extern "C" fn it_command_line() -> c_int {
     let words: Vec<String> = std::env::args_os().skip(1).map(|w| w.to_string_lossy().into_owned()).collect();
     line::command_line(&words)
+}
+
+/// The folder for settings and sockets; the string lives as long as the app.
+#[unsafe(no_mangle)]
+pub extern "C" fn it_folder() -> *const c_char {
+    static FOLDER: OnceLock<CString> = OnceLock::new();
+    FOLDER.get_or_init(|| CString::new(folder().to_string_lossy().as_bytes()).unwrap_or_default()).as_ptr()
 }
