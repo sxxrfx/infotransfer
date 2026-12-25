@@ -1,0 +1,359 @@
+//! The part that stays in memory: it owns the key, the voice and the control
+//! line, and starts the window program when there is something to show.
+
+use crate::command::{Core, Options, finish, first_version, folder};
+use crate::eyes::{self, Found, NOTHING};
+use crate::face::{self, Face};
+use crate::hands::Hands;
+use crate::mac::{self, Lane, Rect, Tap, Wish};
+use crate::stage::Stage;
+use crate::{line, sight};
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, LazyLock, OnceLock};
+
+/// Everything that only the main thread may touch.
+pub struct App {
+    pub core: Arc<Core>,
+    /// For tests: everything works, but nothing is shown and no key is taken.
+    pub unseen: bool,
+    pub hands: Hands,
+    pub stage: Stage,
+    pub face: Face,
+    pub may_see_text: bool,
+    /// Whether macOS opens the app when the user logs in, once that was asked.
+    pub login: Option<bool>,
+    taps: Option<[Tap; 2]>,
+    driver: Option<Child>,
+}
+
+thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
+static CORE: OnceLock<Arc<Core>> = OnceLock::new();
+/// Other apps are asked here, one question after the other.
+pub static EYES: LazyLock<Lane> = LazyLock::new(|| Lane::new(c"eyes"));
+
+/// Only on the main thread.
+fn app<T>(work: impl FnOnce(&mut App) -> T) -> Option<T> {
+    APP.with_borrow_mut(|app| app.as_mut().map(work))
+}
+
+/// Does something with the app as soon as the main thread is free.
+pub fn later(work: impl FnOnce(&mut App) + Send + 'static) {
+    mac::on_main(|| {
+        app(work);
+    });
+}
+
+pub fn after(seconds: f64, work: impl FnOnce(&mut App) + Send + 'static) {
+    mac::after(seconds, || {
+        app(work);
+    });
+}
+
+/// The same as `later`, and waits for the answer. Not for the main thread.
+pub fn wait<T: Send + 'static>(work: impl FnOnce(&mut App) -> T + Send + 'static) -> Result<T, String> {
+    let (done, answer) = channel();
+    later(move |app| {
+        let _ = done.send(work(app));
+    });
+    answer.recv().map_err(|_| "InfoTransfer is closing".into())
+}
+
+/// Starts the app and runs until it is quit.
+pub fn run() -> i32 {
+    let folder = folder();
+    let listener = match line::open(&folder) {
+        // The copy that is already running has opened its settings instead.
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => return 0,
+        listener => listener,
+    };
+    let is_on = |name| std::env::var_os(name).is_some_and(|v| v == "1");
+    let inside = crate::beside("../Resources");
+    let voice = if inside.join("voice.bin").exists() { inside } else { PathBuf::from("data") };
+    let options = Options { folder, voice, first_version: first_version(), silent: is_on("INFOTRANSFER_SILENT") };
+    let core = CORE.get_or_init(|| Arc::new(Core::new(options, Arc::new(changed)))).clone();
+    mac::set_patience(0.25);
+    let mut new = App {
+        core,
+        unseen: is_on("INFOTRANSFER_UNSEEN"),
+        hands: Hands::default(),
+        stage: Stage::default(),
+        face: Face::default(),
+        may_see_text: mac::may_see_text(),
+        login: None,
+        taps: None,
+        driver: None,
+    };
+    new.watch();
+    let (welcomed, allowed, unseen) = (new.core.settings().welcomed, new.may_see_text, new.unseen);
+    APP.set(Some(new));
+    // Without the control line the app still reads; only the command line is lost.
+    if let Ok(listener) = listener {
+        std::thread::spawn(move || line::listen(listener, answer));
+    }
+    mac::answer_wishes(|wish| match wish {
+        Wish::Reopen => later(|app| app.show("settings", 1)),
+        Wish::Quit => later(App::quit),
+    });
+    // macOS says that the list changed a moment before the answer does.
+    mac::when_announced("com.apple.accessibility.api", || after(0.4, App::permission));
+    later(move |app| {
+        if !welcomed {
+            app.show("welcome", 1);
+            sight::prepare();
+        } else if !allowed && !unseen {
+            app.tell(eyes::NO_TEXT_PERMISSION);
+        }
+        app.refresh();
+    });
+    mac::run();
+    0
+}
+
+/// The core has something new; many changes at once are looked at once.
+fn changed() {
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    if !WAITING.swap(true, SeqCst) {
+        later(|app| {
+            WAITING.store(false, SeqCst);
+            app.refresh();
+        });
+    }
+}
+
+impl App {
+    /// Takes the keys; needed again after the user gives permission.
+    fn watch(&mut self) {
+        self.taps = None;
+        // Asking for keys without the permission would make macOS ask for a second one.
+        if self.unseen || !self.may_see_text {
+            return;
+        }
+        let event = |event| app(|app| app.event(event)).unwrap_or(false);
+        let modifiers = Tap::new(&[mac::FLAGS], false, event);
+        let keys = Tap::new(&[mac::KEY_DOWN, mac::KEY_UP, mac::MOUSE_DOWN], true, event);
+        self.taps = modifiers.zip(keys).map(|(modifiers, keys)| {
+            keys.turn(false);
+            [modifiers, keys]
+        });
+    }
+
+    /// Other keys than the reading key pass through here only while they mean something.
+    pub fn take_keys(&self, on: bool) {
+        if let Some([_, keys]) = &self.taps {
+            keys.turn(on);
+        }
+    }
+
+    fn permission(&mut self) {
+        let now = mac::may_see_text();
+        if std::mem::replace(&mut self.may_see_text, now) != now {
+            self.watch();
+            self.refresh();
+        }
+    }
+
+    pub fn tell(&mut self, notice: &str) {
+        self.core.reader.tell(notice);
+        self.refresh();
+    }
+
+    /// Silence, and nothing on its way may start any more.
+    pub fn stop(&mut self) {
+        self.core.stop();
+        self.cancel();
+    }
+
+    fn quit(&mut self) {
+        self.drive(false).ok();
+        std::process::exit(0);
+    }
+
+    /// Starts the user's own cua-driver as a child, so that it shares this app's permissions.
+    fn drive(&mut self, on: bool) -> Result<Value, String> {
+        if !on {
+            if let Some(mut driver) = self.driver.take() {
+                let _ = driver.kill();
+                let _ = driver.wait();
+            }
+            return Ok(Value::Null);
+        }
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let places = [home.join(".local/bin/cua-driver"), "/opt/homebrew/bin/cua-driver".into(), "/usr/local/bin/cua-driver".into()];
+        let program = places.iter().find(|p| p.exists()).ok_or("cua-driver is not installed on this Mac")?;
+        let socket = folder().join("drive.sock");
+        if !self.is_driving() {
+            let mut child = Command::new(program);
+            child.args([Path::new("serve"), Path::new("--embedded"), Path::new("--socket"), &socket]);
+            child.env("CUA_DRIVER_EMBEDDED", "1").env("CUA_DRIVER_HOST_BUNDLE_ID", "app.infotransfer.two");
+            self.driver = Some(child.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?);
+        }
+        Ok(json!({ "socket": socket }))
+    }
+
+    fn is_driving(&mut self) -> bool {
+        self.driver.as_mut().is_some_and(|d| matches!(d.try_wait(), Ok(None)))
+    }
+}
+
+/// Opens a list in System Settings, and puts this app on it.
+fn allow(what: &str) -> Result<Value, String> {
+    let pane = match what {
+        "text" => "Privacy_Accessibility",
+        "screen" => "Privacy_ScreenCapture",
+        _ => return Err("there is a permission for text and one for the screen".into()),
+    };
+    if !wait(|app| app.unseen)? {
+        if what == "text" { mac::ask_to_see_text() } else { mac::ask_to_see_screen() }
+        let list = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");
+        Command::new("/usr/bin/open").arg(list).status().map_err(|e| e.to_string())?;
+    }
+    Ok(Value::Null)
+}
+
+/// Asks macOS about opening at login, or changes it. A child does it, because
+/// the library for this would stay in memory.
+fn login(on: Option<bool>) -> Result<Value, String> {
+    let word = on.map_or("ask", |on| if on { "on" } else { "off" });
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let done = Command::new(program).args(["--login", word]).stdin(Stdio::null()).stderr(Stdio::null()).output();
+    let now = done.is_ok_and(|done| done.stdout.starts_with(b"on"));
+    let failed = on.is_some_and(|on| on != now);
+    wait(move |app| {
+        app.login = Some(now);
+        if failed {
+            app.tell("macOS did not allow this change. Look under Login Items in System Settings.");
+        }
+        app.refresh();
+    })?;
+    Ok(json!({ "on": now }))
+}
+
+/// Reads a text the way the key would, and answers with it.
+fn read(found: Option<Found>, size: Option<Value>) -> Result<Value, String> {
+    let Some(found) = found else {
+        wait(|app| app.tell(NOTHING))?;
+        return Err(NOTHING.into());
+    };
+    wait(move |app| {
+        app.cancel();
+        app.read(Arc::new(found), size, false);
+        app.refresh();
+        json!({ "text": app.core.state()["text"] })
+    })
+}
+
+/// Runs one command, from the command line or from a window.
+pub fn answer(request: &Value) -> Value {
+    match command(request) {
+        Some(answer) => finish(answer),
+        None => CORE.get().map_or(Value::Null, |core| core.run(request)),
+    }
+}
+
+/// The commands that need the Mac itself; nothing for all others.
+fn command(request: &Value) -> Option<Result<Value, String>> {
+    let number = |name: &str| request[name].as_f64().ok_or_else(|| format!("{name} must be a number"));
+    let rect = || Ok::<_, String>(Rect { x: number("x")?, y: number("y")?, width: number("width")?, height: number("height")? });
+    let text = |name: &str| request[name].as_str();
+    let pid = request["pid"].as_i64().map(|pid| pid as i32);
+    let on = request["on"].as_bool().or(text("on").map(|on| on != "off"));
+    let done = Ok(Value::Null);
+    Some(match text("do")? {
+        "state" => state(),
+        "stop" => wait(App::stop).map(|()| Value::Null),
+        "read-selection" => eyes::selection(pid.unwrap_or_else(mac::front_app)).map_err(String::from).and_then(|found| read(found, None)),
+        "read-clipboard" => clipboard(),
+        "read-point" => (|| {
+            let (place, face) = ([number("x")?, number("y")?], wait(|app| app.face.app)?);
+            let found = match eyes::block(place, pid, true)? {
+                None => sight::page(place, pid, true, face)?,
+                found => found,
+            };
+            read(found, Some(request["size"].clone()).filter(|s| !s.is_null()))
+        })(),
+        "read-area" => (|| read(sight::read(rect()?, None, 0, wait(|app| app.face.app)?)?, None))(),
+        "key" => {
+            let what = text("what").unwrap_or("tap").to_string();
+            wait(move |app| app.key(&what, pid)).and_then(|answer| answer)
+        }
+        "draw" => (|| {
+            let area = rect()?;
+            wait(|app| app.hands.holding)?.then_some(()).ok_or("hold the key down first")?;
+            face::ask(json!({ "do": "draw", "box": area }))?;
+            face::settle();
+            Ok(Value::Null)
+        })(),
+        "show" => {
+            let name = text("window").unwrap_or("settings");
+            match name {
+                "welcome" | "settings" => face::ask(json!({ "do": "show", "window": name, "step": request["step"].as_u64().unwrap_or(1) })),
+                _ => Err("there is a welcome window and a settings window".into()),
+            }
+        }
+        "close" => face::ask_if_open(request),
+        "press" => face::ask_if_open(request).and_then(|answer| match answer {
+            Value::Null => Err(format!("there is nothing called {} to press", text("name").unwrap_or_default())),
+            answer => {
+                face::settle();
+                Ok(answer)
+            }
+        }),
+        "screenshot" => face::ask_if_open(request).and_then(|answer| if answer.is_null() { Err("nothing is open to take a picture of".into()) } else { Ok(answer) }),
+        "login" => login(on),
+        "allow" => allow(text("what").unwrap_or("text")),
+        "drive" => wait(move |app| app.drive(on != Some(false))).and_then(|answer| answer),
+        "quit" => {
+            after(0.1, App::quit);
+            done
+        }
+        _ => return None,
+    })
+}
+
+fn clipboard() -> Result<Value, String> {
+    let copied = face::ask(json!({ "do": "clipboard" }))?;
+    let problem = match copied["text"].as_str() {
+        _ if copied["hidden"] == true => Some(eyes::PASSWORD),
+        None => Some("Nothing readable has been copied."),
+        Some(text) if text.trim().is_empty() => Some("Nothing readable has been copied."),
+        _ => None,
+    };
+    wait(move |app| {
+        if let Some(problem) = problem {
+            return app.tell(problem);
+        }
+        app.cancel();
+        // Copied text is nowhere on the screen, so there is no more of it either.
+        app.hands.reading = None;
+        app.core.run(&json!({ "do": "read", "text": copied["text"] }));
+        app.refresh();
+    })?;
+    Ok(Value::Null)
+}
+
+fn state() -> Result<Value, String> {
+    let (mut all, open) = wait(|app| {
+        let mut all = app.core.state();
+        all["may_see_text"] = json!(app.may_see_text);
+        all["may_see_screen"] = json!(mac::may_see_screen());
+        all["looking"] = json!(app.hands.looking);
+        all["drive"] = json!(app.is_driving());
+        all["pid"] = json!(std::process::id());
+        all["memory_mb"] = json!((mac::memory_mb() * 10.0).round() / 10.0);
+        all["window_pid"] = json!(app.face.app);
+        (all, app.face.is_open())
+    })?;
+    let mut windows = json!({ "window": null, "step": 1, "bar": [], "bar_text": null, "marked": false, "controls": [], "menu_bar": false });
+    if open && let Ok(Value::Object(seen)) = face::ask_if_open(&json!({ "do": "state" })) {
+        windows = Value::Object(seen);
+    }
+    if let (Value::Object(all), Value::Object(windows)) = (&mut all, windows) {
+        all.extend(windows);
+    }
+    Ok(all)
+}

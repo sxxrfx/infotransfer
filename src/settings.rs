@@ -35,6 +35,8 @@ pub struct Settings {
     pub softer: bool,
     pub own_words: Vec<Entry>,
     pub welcomed: bool,
+    /// Show the picture in the menu bar all the time, not only while reading.
+    pub menu_bar: bool,
     /// Anything a newer version wrote is kept as it is.
     #[serde(flatten)]
     pub other: Map<String, Value>,
@@ -50,6 +52,7 @@ impl Default for Settings {
             softer: true,
             own_words: vec![],
             welcomed: false,
+            menu_bar: false,
             other: Map::new(),
         }
     }

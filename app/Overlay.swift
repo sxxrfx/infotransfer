@@ -23,7 +23,7 @@ final class Bar: Flipped {
 
     struct Look: Equatable {
         var isHolding = false, speed = 1.0
-        var notice: String?, button = false
+        var notice: String?, missing: String?
         var isLooking = false
         var now = Now.nothing
         var sizes: [String] = [], size: String?
@@ -45,8 +45,15 @@ final class Bar: Flipped {
     /// What it says, for the command line.
     var text: String? { look.notice ?? (look.isLooking ? "Looking at the picture" : look.hasLine ? words.line.joined(separator: " ") : nil) }
 
-    override func mouseEntered(with event: NSEvent) { isHovered = true; Stage.show() }
-    override func mouseExited(with event: NSEvent) { isHovered = false; Stage.refresh() }
+    override func mouseEntered(with event: NSEvent) { hover(true) }
+    override func mouseExited(with event: NSEvent) { hover(false) }
+
+    private func hover(_ on: Bool) {
+        guard on != isHovered else { return }
+        isHovered = on
+        Core.run("hover", ["on": on])
+        Stage.show()
+    }
 
     func line(_ line: [String], now: Int) {
         guard line != words.line || now != words.now else { return }
@@ -63,8 +70,8 @@ final class Bar: Flipped {
         if let notice = new.notice {
             var row = Row(height: 46, gap: 14, pad: 14)
             row.add(label(notice, 18), notice.width(18) + 6, 24)
-            if new.button {
-                let button = Button("Open the list", .second) { notice == Refusal.text.notice ? Eyes.ask() : Sight.ask() }
+            if let missing = new.missing {
+                let button = Button("Open the list", .second) { Core.run("allow", ["what": missing]) }
                 row.add(button, button.room, 34)
             }
             rows = [row]
@@ -87,7 +94,7 @@ final class Bar: Flipped {
             if new.isHolding { rows.append(help(new.now != .nothing)) }
         }
         guard !rows.isEmpty else {
-            isHovered = false
+            hover(false)
             return panel.orderOut(nil)
         }
 
@@ -112,7 +119,7 @@ final class Bar: Flipped {
             row.add(chip, size.capitalized.width(16, .semibold) + 26, 38)
         }
         if look.size == "word", Windows.shared.practice == nil {
-            let fix = Button("Say it differently", .link) { Windows.shared.teach(Core.state.text ?? self.words.line.first ?? "") }
+            let fix = Button("Say it differently", .link) { Windows.shared.teach(Core.state.oneWord ?? self.words.line.first ?? "") }
             row.add(Flipped(), 11, 1)
             row.add(fix, fix.room + 11, 38)
         }
@@ -215,7 +222,7 @@ final class Marks: NSView {
     override var isFlipped: Bool { true }
 
     func show(word box: CGRect, in boxes: [CGRect]?) {
-        let middle = Eyes.flip(box), screen = Floating.screen(at: CGPoint(x: middle.midX, y: middle.midY))
+        let middle = flip(box), screen = Floating.screen(at: CGPoint(x: middle.midX, y: middle.midY))
         if layer == nil {
             wantsLayer = true
             layer?.isGeometryFlipped = true
@@ -225,7 +232,7 @@ final class Marks: NSView {
             self.screen = screen
             panel.setFrame(screen.frame, display: false)
         }
-        let origin = Eyes.flip(screen.frame).origin
+        let origin = flip(screen.frame).origin
         func place(_ box: CGRect, _ x: CGFloat, _ y: CGFloat) -> CGRect { box.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -x, dy: -y) }
         CATransaction.begin()
         CATransaction.setAnimationDuration(isShowing ? 0.09 : 0)
@@ -267,18 +274,17 @@ final class Marks: NSView {
 final class Veil: NSView {
     static let shared = Veil(frame: .zero)
     private lazy var panel = Floating(self)
-    private var done: (CGRect?) -> Void = { _ in }
     private var start: CGPoint?, box = CGRect.zero
     var isDrawing: Bool { start != nil }
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    func show(done: @escaping (CGRect?) -> Void) {
-        (self.done, start, box) = (done, nil, .zero)
+    func show() {
+        (start, box) = (nil, .zero)
         panel.setFrame(Floating.screen(at: NSEvent.mouseLocation).frame, display: true)
         panel.level = .floating
-        panel.ignoresMouseEvents = false
+        panel.ignoresMouseEvents = App.unseen
         panel.orderFrontRegardless()
     }
 
@@ -288,7 +294,20 @@ final class Veil: NSView {
         panel.orderOut(nil)
     }
 
-    override func mouseDown(with event: NSEvent) { start = convert(event.locationInWindow, from: nil) }
+    /// Draws a box the way the pointer would, for the command line.
+    func pretend(_ box: CGRect) {
+        let from = panel.convertPoint(fromScreen: flip(CGRect(origin: box.origin, size: .zero)).origin)
+        let to = CGPoint(x: from.x + box.width, y: from.y - box.height)
+        for (kind, place) in [(.leftMouseDown, from), (.leftMouseDragged, to), (.leftMouseUp, to)] as [(NSEvent.EventType, CGPoint)] {
+            NSEvent.mouseEvent(with: kind, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1).map(panel.sendEvent)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        start = convert(event.locationInWindow, from: nil)
+        Core.run("drawing")
+    }
 
     override func mouseDragged(with event: NSEvent) {
         guard let start else { return }
@@ -298,10 +317,10 @@ final class Veil: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        let origin = Eyes.flip(panel.frame).origin, drawn = box.width > 8 && box.height > 8 ? box.offsetBy(dx: origin.x, dy: origin.y) : nil
+        let origin = flip(panel.frame).origin, drawn = box.width > 8 && box.height > 8 ? box.offsetBy(dx: origin.x, dy: origin.y) : nil
         (start, box) = (nil, .zero)
-        if drawn != nil { hide() }
-        done(drawn)
+        if drawn != nil || !Core.state.holding { hide() }
+        Core.run("drew", ["box": drawn.map { [[$0.minX, $0.minY], [$0.width, $0.height]] } ?? NSNull()])
     }
 
     override func draw(_ dirty: NSRect) {

@@ -1,4 +1,5 @@
-// The helper that looks at a part of the screen, or at one window there: Sight x y width height [window]
+// The helper that looks at a part of the screen, or at one window there: Sight x y width height hidden [window]
+// `hidden` is the program whose windows are left out.
 // Without numbers it only gets ready.
 
 import AppKit
@@ -7,8 +8,8 @@ import Vision
 
 enum Look {
     static func run(_ numbers: [Double]) async -> Int32 {
-        let ready = numbers.count >= 4, area = ready ? CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]) : .zero
-        guard let image = ready ? try? await picture(of: area, window: numbers.dropFirst(4).first) : practice() else { return 1 }
+        let ready = numbers.count >= 5, area = ready ? CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]) : .zero
+        guard let image = ready ? try? await picture(of: area, hiding: numbers[4], window: numbers.dropFirst(5).first) : practice() else { return 1 }
         let request = VNRecognizeTextRequest()
         (request.recognitionLevel, request.usesLanguageCorrection) = (.accurate, true)
         guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return 1 }
@@ -28,7 +29,7 @@ enum Look {
         return page.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 
-    private static func picture(of area: CGRect, window: Double?) async throws -> CGImage {
+    private static func picture(of area: CGRect, hiding: Double, window: Double?) async throws -> CGImage {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let shot = SCStreamConfiguration()
         if let window {
@@ -41,7 +42,7 @@ enum Look {
         let middle = CGPoint(x: area.midX, y: area.midY)
         guard let screen = content.displays.first(where: { $0.frame.contains(middle) }) ?? content.displays.first else { throw CancellationError() }
         // Leave out our own rings and captions.
-        let filter = SCContentFilter(display: screen, excludingApplications: content.applications.filter { $0.processID == getppid() }, exceptingWindows: [])
+        let filter = SCContentFilter(display: screen, excludingApplications: content.applications.filter { Double($0.processID) == hiding }, exceptingWindows: [])
         shot.sourceRect = area.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
         return try await take(filter, area.size, shot)
     }

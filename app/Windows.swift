@@ -1,5 +1,4 @@
 import AppKit
-import ServiceManagement
 
 /// The two windows. Each is built when opened and gone when closed.
 final class Windows: NSObject, NSWindowDelegate {
@@ -24,6 +23,8 @@ final class Windows: NSObject, NSWindowDelegate {
         if self.name != name { close() }
         self.step = min(Self.steps - 1, max(0, step))
         self.name = name
+        Core.run("window", ["name": name])
+        if name == "settings", Core.state.login == nil { Core.run("login") }
         if window == nil {
             let screen = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame.size
             let size = name == "welcome"
@@ -70,7 +71,7 @@ final class Windows: NSObject, NSWindowDelegate {
         window?.makeFirstResponder(nil)
         window?.contentView = nil
         (window, name, film, built, teaching, gone, part) = (nil, nil, nil, "", nil, nil, "key")
-        after(1) { App.tidy() }
+        Core.run("window", ["name": NSNull()])
     }
 
     /// Draws again after a change; builds again only when there is something else to show.
@@ -85,7 +86,7 @@ final class Windows: NSObject, NSWindowDelegate {
     private var shape: String {
         // Only the sample button changes while reading; the practice sentence must keep its selection.
         let busy = Core.state.busy && (name == "settings" || step == 1)
-        return "\(name ?? "") \(step) \(part) \(Eyes.allowed) \(busy) \(settings.ownWords) \(String(describing: teaching)) \(gone?.word ?? "")" + (name == "welcome" ? settings.key : "")
+        return "\(name ?? "") \(step) \(part) \(Core.state.maySeeText) \(busy) \(settings.ownWords) \(String(describing: teaching)) \(gone?.word ?? "")" + (name == "welcome" ? settings.key : "")
     }
 
     private func build() {
@@ -101,6 +102,21 @@ final class Windows: NSObject, NSWindowDelegate {
 
     /// Someone is typing in a field; building now would take it away.
     private func later() { built = "" }
+
+    /// The practice sentence and the place of each word: what is selected of it, or all.
+    func trial() -> [String: Any] {
+        guard let view = practice, view.window != nil else { return [:] }
+        let text = view.string as NSString, all = NSRange(location: 0, length: text.length), chosen = view.selectedRange().length > 0 ? view.selectedRange() : all
+        func place(_ range: NSRange) -> [[CGFloat]] {
+            let box = flip(view.firstRect(forCharacterRange: range, actualRange: nil))
+            return [[box.minX, box.minY], [box.width, box.height]]
+        }
+        var words: [[String: Any]] = []
+        text.enumerateSubstrings(in: chosen, options: .byWords) { _, range, _, _ in
+            words.append(["from": range.location - chosen.location, "length": range.length, "place": place(range)])
+        }
+        return ["whole": chosen == all, "sentence": ["text": text.substring(with: chosen), "frame": place(chosen), "words": words]]
+    }
 
     // MARK: The sentence
 
@@ -118,11 +134,12 @@ final class Windows: NSObject, NSWindowDelegate {
         return [.plain(" Make the sound "), .word(settings.softer ? "softer" : "as it is", part: "softer", name: "Sound"),
                 .plain(". Say "), .word("\(count) word\(count == 1 ? "" : "s")", part: "words", name: "My words"),
                 .plain(" my way. "), .word(opensAtLogin ? "Open" : "Don’t open", part: "login", name: "At login"),
-                .plain(" when I log in. InfoTransfer "), .word(Eyes.allowed ? "can" : "cannot", part: "access", name: "Permission"),
+                .plain(" when I log in. Show the menu bar picture "), .word(settings.menuBar ? "always" : "while reading", part: "menu", name: "Menu bar"),
+                .plain(". InfoTransfer "), .word(Core.state.maySeeText ? "can" : "cannot", part: "access", name: "Permission"),
                 .plain(" see text in other apps.")]
     }
 
-    private var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }
+    private var opensAtLogin: Bool { Core.state.login == true }
 
     private func say(_ pieces: [Sentence.Piece], _ size: CGFloat, _ width: CGFloat) -> Sentence {
         let view = Sentence(size, width: width) { [self] in
@@ -179,17 +196,14 @@ final class Windows: NSObject, NSWindowDelegate {
             }
             panel.row(add, back)
         case "login":
-            panel.row("Open when I log in", Switch("Open when I log in", isOn: { SMAppService.mainApp.status == .enabled }) { [self] in
-                let app = SMAppService.mainApp
-                do { try opensAtLogin ? app.unregister() : app.register() } catch {
-                    Core.run("tell", ["text": "macOS did not allow this change. Look under Login Items in System Settings."])
-                }
-                refresh()
-            }, Self.switchSize)
+            panel.row("Open when I log in", Switch("Open when I log in", isOn: { Core.state.login == true }) { [self] in Core.run("login", ["on": !opensAtLogin]) }, Self.switchSize)
+        case "menu":
+            panel.row("Always show in the menu bar", Switch("Always show in the menu bar", isOn: { Core.state.settings.menuBar }) { Core.run("set", ["menu_bar": !Core.state.settings.menuBar]) }, Self.switchSize)
+            panel.row("This keeps 20 MB of memory in use. Without it, open InfoTransfer again to come here.", soft: true)
         case "access":
-            let button = Button(Eyes.allowed ? "Allowed" : "Open the list", .second) { Eyes.ask() }
+            let button = Button(Core.state.maySeeText ? "Allowed" : "Open the list", .second) { Core.run("allow", ["what": "text"]) }
             panel.row("Selected text in other apps", button, CGSize(width: button.room, height: 34))
-            let screen = Button(Sight.allowed ? "Allowed" : "Open the screen list", .second) { Sight.ask() }
+            let screen = Button(Core.state.maySeeScreen ? "Allowed" : "Open the screen list", .second) { Core.run("allow", ["what": "screen"]) }
             panel.row("Text in pictures", screen, CGSize(width: screen.room, height: 34))
         default:
             choices("Key", "key", { Core.state.settings.key }, [("option", "Right ⌥"), ("fn", "Fn")])
@@ -262,16 +276,16 @@ final class Windows: NSObject, NSWindowDelegate {
         switch step {
         case 0:
             let panel = Panel(width: wide), text = wide - 36
-            let head = label(Eyes.allowed ? "InfoTransfer can see what you select" : "First, let it see what you select", 15, .semibold)
-            let body = label(Eyes.allowed ? "You can turn this off again in System Settings." : "macOS asks you to allow this. Turn on InfoTransfer in the list that opens.", 15, .regular, Sakura.soft)
+            let head = label(Core.state.maySeeText ? "InfoTransfer can see what you select" : "First, let it see what you select", 15, .semibold)
+            let body = label(Core.state.maySeeText ? "You can turn this off again in System Settings." : "macOS asks you to allow this. Turn on InfoTransfer in the list that opens.", 15, .regular, Sakura.soft)
             let tall = ceil(body.sizeThatFits(CGSize(width: text, height: 200)).height)
             panel.put(head, 18, 18, text, 20)
             panel.put(body, 18, 42, text, tall)
-            if !Eyes.allowed {
-                let button = Button("Open the list", .second) { Eyes.ask() }
+            if !Core.state.maySeeText {
+                let button = Button("Open the list", .second) { Core.run("allow", ["what": "text"]) }
                 panel.put(button, 18, 56 + tall, button.room, 38)
             }
-            add(panel, tall + (Eyes.allowed ? 60 : 112))
+            add(panel, tall + (Core.state.maySeeText ? 60 : 112))
         case 1:
             let view = say(main, 25, wide)
             add(view, view.frame.height, gap: 18)
@@ -288,7 +302,7 @@ final class Windows: NSObject, NSWindowDelegate {
             panel.put(text, 18, 16, wide - 36, text.frame.height)
             practice = text
             add(panel, text.frame.height + 32, gap: 18)
-            words("InfoTransfer stays in the menu bar. Click it there to change anything.", 15, .regular, Sakura.soft, gap: 0)
+            words("Open InfoTransfer again to change anything.", 15, .regular, Sakura.soft, gap: 0)
         }
 
         let foot = size.height - 32 - 42
@@ -325,9 +339,9 @@ final class Windows: NSObject, NSWindowDelegate {
             content.put(panel, 44, top, wide, tall)
         }
 
-        let copied = Button("Read what I copied", .link) { Hands.clipboard() }
+        let copied = Button("Read what I copied", .link) { Core.run("read-clipboard") }
         content.put(copied, 44, foot, copied.room, 36)
-        let quit = Button("Quit", .plain) { NSApp.terminate(nil) }, first = Button("First launch", .plain) { [self] in open("welcome") }
+        let quit = Button("Quit", .plain) { Core.run("quit") }, first = Button("First launch", .plain) { [self] in open("welcome") }
         content.put(quit, size.width - 32 - quit.room, foot, quit.room, 36)
         content.put(first, size.width - 32 - quit.room - first.room, foot, first.room, 36)
     }
@@ -338,7 +352,7 @@ final class Windows: NSObject, NSWindowDelegate {
 final class Window: NSWindow {
     private static let keys: [String: Selector] = [
         "x": #selector(NSText.cut), "c": #selector(NSText.copy(_:)), "v": #selector(NSText.paste), "a": #selector(NSText.selectAll),
-        "z": Selector(("undo:")), "Z": Selector(("redo:")), "w": #selector(performClose), "q": #selector(NSApplication.terminate),
+        "z": Selector(("undo:")), "Z": Selector(("redo:")), "w": #selector(performClose), "q": #selector(quit),
     ]
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -348,6 +362,7 @@ final class Window: NSWindow {
     }
 
     override func cancelOperation(_ sender: Any?) {}
+    @objc private func quit() { Core.run("quit") }
 }
 
 func speedText(_ speed: Double) -> String {

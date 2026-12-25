@@ -1,24 +1,44 @@
 import AppKit
 
-/// The one set of commands, and what the core says is going on.
+/// The line to the program that started this one. It says what to show, and
+/// hears what the user does. When it ends, so does this program.
 enum Core {
     struct Word: Decodable, Equatable { var word, say: String }
 
     struct Settings: Decodable, Equatable {
         var key = "option", begin = "paragraph", speed = 1.25, silence = 0.5, softer = true
-        var ownWords: [Word] = [], welcomed = false
+        var ownWords: [Word] = [], welcomed = false, menuBar = false
     }
 
     struct State: Decodable {
         var status = "idle", notice: String?, settings = Settings()
-        /// What is being read, and where it starts in its page.
-        var text: String?, from: Int?
-        var reading: Int?, size: String?, sizes: [String] = []
-        var voiceInMemory = false
+        var size: String?, sizes: [String] = [], reading: Int?
+        /// The text, when only one word is being read.
+        var oneWord: String?
+        var maySeeText = false, maySeeScreen = false, login: Bool?
+        /// The permission that the notice is about.
+        var missing: String?
+        var holding = false, looking = false, resting = false
+        /// The words light up in the app they came from.
+        var inPlace = false
+        var picture = false
         var busy: Bool { status != "idle" }
     }
 
+    private struct Message: Decodable {
+        struct Mark: Decodable { var word: CGRect, boxes: [CGRect]? }
+        var state: State?, line: [String]?, now: Int?, mark: Mark?
+        var ask: Int?
+    }
+
     private(set) static var state = State()
+
+    static func listen() {
+        Thread.detachNewThread {
+            while let line = readLine() { DispatchQueue.main.async { hear(Data(line.utf8)) } }
+            exit(0)
+        }
+    }
 
     private static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
@@ -26,41 +46,37 @@ enum Core {
         return decoder
     }()
 
-    private static func take(_ answer: UnsafeMutablePointer<CChar>?) -> Data {
-        guard let answer else { return Data() }
-        defer { it_free(answer) }
-        return Data(bytes: answer, count: strlen(answer))
+    private static func hear(_ line: Data) {
+        guard let said = try? decoder.decode(Message.self, from: line) else { return }
+        if let number = said.ask {
+            let question = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] ?? [:]
+            say(App.answer(question).merging(["answer": number]) { $1 })
+        } else if let new = said.state {
+            let before = state
+            state = new
+            Stage.refresh(before)
+        } else if let words = said.line {
+            Bar.shared.line(words, now: said.now ?? 0)
+        } else if let mark = said.mark {
+            Marks.shared.show(word: mark.word, in: mark.boxes)
+        } else {
+            Marks.shared.clear()
+        }
     }
 
-    static func look() {
-        if let new = try? decoder.decode(State.self, from: take(it_state())) { state = new }
+    private static func say(_ message: [String: Any]) {
+        guard let line = try? JSONSerialization.data(withJSONObject: message) else { return }
+        FileHandle.standardOutput.write(line + [10])
     }
 
-    @discardableResult
-    static func run(_ name: String, _ more: [String: Any] = [:]) -> [String: Any] {
-        let answer = json(more.merging(["do": name]) { _, name in name }).withCString { take(it_command($0)) }
-        return (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any] ?? [:]
-    }
-
-    static func json(_ value: Any) -> String {
-        (try? JSONSerialization.data(withJSONObject: value)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-    }
-}
-
-func onMain<T>(_ work: () -> T) -> T {
-    Thread.isMainThread ? work() : DispatchQueue.main.sync(execute: work)
+    static func run(_ name: String, _ more: [String: Any] = [:]) { say(more.merging(["do": name]) { $1 }) }
 }
 
 func after(_ seconds: Double, _ work: @escaping () -> Void) {
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
 }
 
-/// Something the user should be told instead of silence.
-struct Refusal: Error {
-    let notice: String
-    static let text = Refusal(notice: "InfoTransfer needs your permission to see text.")
-    static let screen = Refusal(notice: "InfoTransfer needs your permission to see the screen.")
-    static let password = Refusal(notice: "Passwords are never read aloud.")
-    static let nothing = Refusal(notice: "There is no text to read here.")
-    static let box = Refusal(notice: "There is no text in that box.")
+/// Between places that count from the top and places that count from the bottom.
+func flip(_ rect: CGRect) -> CGRect {
+    CGRect(x: rect.minX, y: (NSScreen.screens.first?.frame.height ?? 0) - rect.maxY, width: rect.width, height: rect.height)
 }

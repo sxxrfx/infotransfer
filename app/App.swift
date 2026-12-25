@@ -1,72 +1,41 @@
 import AppKit
+import Carbon.HIToolbox
 
-/// The menu bar app, and the commands that need the Mac itself.
+/// The window program. It runs only while there is something to show.
 final class App: NSObject, NSApplicationDelegate {
     static let shared = App()
-    /// For tests: everything works, but nothing is shown and no key is taken.
+    /// For tests: everything works, but nothing is shown.
     static let unseen = ProcessInfo.processInfo.environment["INFOTRANSFER_UNSEEN"] == "1"
-    private static var item: NSStatusItem?
-    private static var driver: Process?
-    private static var wasAllowed = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
-        let silent = ProcessInfo.processInfo.environment["INFOTRANSFER_SILENT"] == "1"
-        let started = it_start(Bundle.main.resourcePath ?? ".", silent, { App.native($0) }, { DispatchQueue.main.async { Stage.refresh() } })
-        // The copy that is already running has opened its settings instead.
-        guard started == 0 else { exit(0) }
-        Core.look()
-        let item = NSStatusBar.system.statusItem(withLength: 28)
-        item.button?.target = self
-        item.button?.action = #selector(click)
-        Self.item = item
-        Self.wasAllowed = Eyes.allowed
-        Hands.watch()
-
         let pause: (Notification) -> Void = { _ in Core.run("pause") }
-        let space = NSWorkspace.shared.notificationCenter, far = DistributedNotificationCenter.default()
+        let space = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             space.addObserver(forName: name, object: nil, queue: .main, using: pause)
         }
-        far.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: pause)
-        // macOS says that the list changed a moment before the answer does.
-        far.addObserver(forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: .main) { _ in after(0.4) { Self.permission() } }
-
-        if !Core.state.settings.welcomed {
-            Windows.shared.open("welcome")
-            Sight.prepare()
-        } else if !Eyes.allowed, !Self.unseen { Hands.tell(.text) }
-        Stage.refresh()
-        after(3) { Self.tidy() }
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: pause)
     }
-
-    /// Gives freed memory back to macOS. Without this it stays with the app:
-    /// a closed window, a voice that was put away, and about 40 MB that macOS
-    /// itself uses for a moment when another app asks for enhanced accessibility.
-    static func tidy() { Eyes.queue.async { malloc_zone_pressure_relief(nil, 0) } }
-
-    private static func permission() {
-        guard Eyes.allowed != wasAllowed else { return }
-        wasAllowed = Eyes.allowed
-        Hands.watch()
-        Stage.refresh()
-    }
-
-    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        Windows.shared.open("settings")
-        return false
-    }
-
-    func applicationWillTerminate(_ notification: Notification) { Self.driver?.terminate() }
 
     // MARK: Menu bar
 
+    private static var item: NSStatusItem?
     private static var drawn = ""
 
+    /// Five bars in the menu bar, pink while there is sound.
     static func icon() {
-        let live = Core.state.status == "reading", look = "\(live)"
-        guard let button = item?.button, drawn != look else { return }
-        drawn = look
+        let state = Core.state, live = state.status == "reading"
+        guard state.busy || state.settings.menuBar else {
+            item.map(NSStatusBar.system.removeStatusItem)
+            (item, drawn) = (nil, "")
+            return
+        }
+        if item == nil {
+            item = NSStatusBar.system.statusItem(withLength: 28)
+            item?.button?.target = shared
+            item?.button?.action = #selector(click)
+        }
+        guard let button = item?.button, drawn != "\(live)" else { return }
+        drawn = "\(live)"
         let image = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { _ in
             for (i, height) in ([5, 11, 16, 9, 4] as [CGFloat]).enumerated() {
                 CGRect(x: 1.5 + CGFloat(i) * 3.3, y: 9 - height / 2, width: 2, height: height).fill(live ? Sakura.pink : .black, round: 1)
@@ -75,103 +44,80 @@ final class App: NSObject, NSApplicationDelegate {
         }
         image.isTemplate = !live
         button.image = image
-        button.setAccessibilityLabel("InfoTransfer, \(status)")
-    }
-
-    static var status: String {
-        switch Core.state.status {
-        case "idle": Eyes.allowed ? "Ready" : "Needs permission"
-        case "paused": "Paused"
-        case "starting": "Starting"
-        default: "Reading"
-        }
+        button.setAccessibilityLabel("InfoTransfer")
     }
 
     @objc private func click() { Windows.shared.name == "settings" ? Windows.shared.close() : Windows.shared.open("settings") }
 
-    // MARK: Commands
+    // MARK: Keys without the permission
 
-    private static let native: (UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? = { request in
-        let command = request.flatMap { try? JSONSerialization.jsonObject(with: Data(bytes: $0, count: strlen($0))) } as? [String: Any] ?? [:]
-        var answer: [String: Any]
-        do { answer = try run(command) } catch {
-            let notice = (error as? Refusal)?.notice ?? "\(error)"
-            answer = ["ok": false, "error": notice]
-        }
-        return strdup(Core.json(answer))
-    }
+    private static var monitor: Any?
+    private static var escape: EventHotKeyRef?
 
-    /// Reads a text the way the key would, and answers with it.
-    private static func read(_ found: Found?, _ size: String? = nil) throws -> [String: Any] {
-        guard let found else {
-            onMain { Hands.tell(.nothing) }
-            throw Refusal.nothing
-        }
-        onMain {
-            Hands.cancel()
-            Hands.read(found, size)
-            Stage.refresh()
-        }
-        return ["text": Core.state.text ?? found.text]
-    }
-
-    private static func frontApp(_ command: [String: Any]) -> pid_t {
-        (command["pid"] as? NSNumber)?.int32Value ?? NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
-    }
-
-    private static func run(_ command: [String: Any]) throws -> [String: Any] {
-        func number(_ name: String) throws -> Double {
-            guard let value = command[name] as? NSNumber else { throw Refusal(notice: "\(name) must be a number") }
-            return value.doubleValue
-        }
-        func text(_ name: String) -> String? { command[name] as? String }
-
-        switch command["do"] as? String {
-        case "state": return onMain { state() }
-        case "stop": onMain { Hands.cancel() }
-        case "read-selection": return try read(Eyes.selection(in: frontApp(command)))
-        case "read-clipboard": onMain { Hands.clipboard() }
-        case "read-point":
-            let place = CGPoint(x: try number("x"), y: try number("y")), size = text("size"), pid = (command["pid"] as? NSNumber)?.int32Value
-            return try read(Eyes.block(at: place, in: pid, exactly: true) ?? Sight.page(at: place, in: pid, exactly: true), size)
-        case "read-area": return try read(Sight.read(CGRect(x: number("x"), y: number("y"), width: number("width"), height: number("height"))))
-        case "key":
-            let what = text("what") ?? "tap"
-            guard ["down", "up", "tap"].contains(what) else { throw Refusal(notice: "a key goes down, up or tap") }
-            onMain {
-                if what != "up" { Hands.down(in: (command["pid"] as? NSNumber)?.int32Value) }
-                if what != "down" { Hands.up() }
+    /// The core sees no keys until the user allows it. Until then the reading
+    /// key works in our own windows, and Escape works while something is read.
+    static func keys() {
+        let state = Core.state, alone = !unseen && !state.maySeeText
+        if alone, monitor == nil {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+                let fn = Core.state.settings.key == "fn", flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                if event.keyCode == (fn ? kVK_Function : kVK_RightOption) { Core.run("key", ["what": flags.isEmpty ? "up" : "down"]) }
+                return event
             }
-        case "show":
-            let name = text("window") ?? "settings"
-            guard ["welcome", "settings"].contains(name) else { throw Refusal(notice: "there is a welcome window and a settings window") }
-            onMain { Windows.shared.open(name, step: ((command["step"] as? NSNumber)?.intValue ?? 1) - 1) }
-        case "close": onMain { Windows.shared.close() }
+            var kind = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+            InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in Core.run("stop"); return noErr }, 1, &kind, nil, nil)
+        } else if !alone, let old = monitor {
+            NSEvent.removeMonitor(old)
+            monitor = nil
+        }
+        let wanted = alone && (state.busy || state.notice != nil)
+        if wanted, escape == nil {
+            RegisterEventHotKey(UInt32(kVK_Escape), 0, EventHotKeyID(signature: 0x4954_5832, id: 1), GetApplicationEventTarget(), 0, &escape)
+        } else if !wanted, let old = escape {
+            UnregisterEventHotKey(old)
+            escape = nil
+        }
+    }
+
+    // MARK: Questions from the core
+
+    static func answer(_ question: [String: Any]) -> [String: Any] {
+        func text(_ name: String) -> String? { question[name] as? String }
+        let windows = Windows.shared, bar = Bar.shared
+
+        switch text("do") {
+        case "show": windows.open(text("window") ?? "settings", step: (question["step"] as? Int ?? 1) - 1)
+        case "close": windows.close()
+        case "state":
+            return ["window": windows.name ?? NSNull(), "step": windows.step + 1, "controls": windows.window?.contentView?.controls ?? [],
+                    "bar": bar.controls, "bar_text": bar.text ?? NSNull(), "marked": Marks.shared.isShowing, "menu_bar": item != nil, "window_memory_mb": memory]
         case "press":
             let name = text("name") ?? ""
-            guard let view = onMain({ Windows.shared.window?.contentView?.find(name) ?? Bar.shared.find(name) }) else { throw Refusal(notice: "there is nothing called \(name) to press") }
-            onMain { view.press() }
+            guard let view = windows.window?.contentView?.find(name) ?? bar.find(name) else { return ["error": "there is nothing called \(name) to press"] }
+            view.press()
         case "screenshot":
-            guard let path = text("path") else { throw Refusal(notice: "path is missing") }
-            guard let data = onMain({ picture(text("window"), text("look")) }) else { throw Refusal(notice: "nothing is open to take a picture of") }
-            try data.write(to: URL(fileURLWithPath: path))
+            guard let path = text("path") else { return ["error": "path is missing"] }
+            guard let data = picture(text("window"), text("look")) else { return ["error": "nothing is open to take a picture of"] }
+            do { try data.write(to: URL(fileURLWithPath: path)) } catch { return ["error": error.localizedDescription] }
             return ["path": path]
-        case "drive": return try onMain { Result { try drive(command["on"] as? Bool ?? (text("on") != "off")) } }.get()
-        case "quit": after(0.1) { NSApp.terminate(nil) }
-        default: throw Refusal(notice: "the Mac side does not know this command")
+        case "clipboard":
+            let board = NSPasteboard.general, hidden = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"].map { NSPasteboard.PasteboardType($0) }
+            return ["hidden": board.availableType(from: hidden) != nil, "text": board.string(forType: .string) ?? NSNull()]
+        case "practice": return windows.trial()
+        case "draw":
+            let sides = question["box"] as? [[Double]] ?? [[0, 0], [0, 0]]
+            Veil.shared.pretend(CGRect(x: sides[0][0], y: sides[0][1], width: sides[1][0], height: sides[1][1]))
+        default: return ["error": "the window does not know this"]
         }
-        return ["ok": true]
+        return [:]
     }
 
-    private static func state() -> [String: Any] {
+    private static var memory: Double {
         var usage = task_vm_info_data_t(), count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         withUnsafeMutablePointer(to: &usage) { pointer in
             _ = pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
         }
-        return ["may_see_text": Eyes.allowed, "may_see_screen": Sight.allowed, "window": Windows.shared.name ?? NSNull(), "step": Windows.shared.step + 1,
-                "bar": Bar.shared.controls, "bar_text": Bar.shared.text ?? NSNull(), "marked": Marks.shared.isShowing, "looking": Hands.isLooking,
-                "controls": Windows.shared.window?.contentView?.controls ?? [],
-                "drive": driver?.isRunning == true, "memory_mb": (Double(usage.phys_footprint) / 1e5).rounded() / 10, "pid": getpid()]
+        return (Double(usage.phys_footprint) / 1e5).rounded() / 10
     }
 
     private static func picture(_ name: String?, _ look: String?) -> Data? {
@@ -189,27 +135,5 @@ final class App: NSObject, NSApplicationDelegate {
         }
         view.cacheDisplay(in: view.bounds, to: image)
         return image.representation(using: .png, properties: [:])
-    }
-
-    /// Starts the user's own cua-driver as a child, so that it shares this app's permissions.
-    private static func drive(_ on: Bool) throws -> [String: Any] {
-        guard on else {
-            driver?.terminate()
-            driver = nil
-            return ["ok": true]
-        }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let places = [home.appending(path: ".local/bin/cua-driver"), URL(fileURLWithPath: "/opt/homebrew/bin/cua-driver"), URL(fileURLWithPath: "/usr/local/bin/cua-driver")]
-        guard let program = places.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else { throw Refusal(notice: "cua-driver is not installed on this Mac") }
-        let socket = (it_folder().map { String(cString: $0) } ?? NSTemporaryDirectory()) + "/drive.sock"
-        if driver?.isRunning != true {
-            let child = Process()
-            (child.executableURL, child.arguments) = (program, ["serve", "--embedded", "--socket", socket])
-            child.environment = ProcessInfo.processInfo.environment.merging(["CUA_DRIVER_EMBEDDED": "1", "CUA_DRIVER_HOST_BUNDLE_ID": Bundle.main.bundleIdentifier ?? ""]) { $1 }
-            (child.standardOutput, child.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
-            try child.run()
-            driver = child
-        }
-        return ["socket": socket]
     }
 }

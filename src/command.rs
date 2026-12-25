@@ -33,11 +33,13 @@ const COMMANDS: &[(&str, &[&str], &str)] = &[
     ("set", &["name", "value"], "Change settings, for example: set speed=1.5 begin=page"),
     ("say-as", &["word", "say"], "Teach a word"),
     ("forget", &["word"], "Forget a taught word"),
-    ("key", &["what", "pid"], "Act as the reading key: down, up or tap"),
+    ("key", &["what", "pid"], "Act as the reading key: down, up or tap; or as another key: less, more, faster, slower, escape"),
+    ("draw", &["x", "y", "width", "height"], "Draw a box while the reading key is held down"),
     ("show", &["window", "step"], "Open welcome or settings"),
     ("close", &[], "Close the open window"),
     ("press", &["name"], "Press a button or choice in the open window or the reading bar by its name"),
     ("screenshot", &["path", "window", "look"], "Save a picture of the open window, the bar or the marks, light or dark"),
+    ("login", &["on"], "Say whether the app opens when you log in, or turn that on or off"),
     ("drive", &["on"], "Start or stop cua-driver, for clicking in other apps"),
     ("wait", &["for", "seconds"], "Wait until it is idle, reading or paused"),
     ("quit", &[], "Quit"),
@@ -52,7 +54,6 @@ pub fn help() -> Value {
 
 const SAMPLE: &str = "This is how fast I will read to you.\n\nAnd that was the silence between two paragraphs.";
 
-pub type Native = Box<dyn Fn(&Value) -> Value + Send + Sync>;
 /// Called whenever the windows should look again.
 pub type Changed = Arc<dyn Fn() + Send + Sync>;
 
@@ -125,7 +126,6 @@ pub struct Core {
     scope: Mutex<Option<Scope>>,
     store: Store,
     settings: Mutex<Settings>,
-    native: Native,
     changed: Changed,
 }
 
@@ -139,7 +139,7 @@ pub struct Options {
 }
 
 impl Core {
-    pub fn new(options: Options, native: Native, changed: Changed) -> Self {
+    pub fn new(options: Options, changed: Changed) -> Self {
         let store = Store::new(&options.folder);
         let (mut settings, repaired) = store.load();
         let fresh = settings == Settings::default() && !options.folder.join("settings.json").exists();
@@ -161,10 +161,10 @@ impl Core {
         if let Some(repaired) = repaired {
             reader.tell(repaired);
         }
-        Core { reader, scope: Mutex::new(None), store, settings: Mutex::new(settings), native, changed }
+        Core { reader, scope: Mutex::new(None), store, settings: Mutex::new(settings), changed }
     }
 
-    fn settings(&self) -> MutexGuard<'_, Settings> {
+    pub fn settings(&self) -> MutexGuard<'_, Settings> {
         self.settings.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -300,14 +300,12 @@ impl Core {
         if !matches!(request["do"].as_str(), Some("state" | "wait" | "help")) {
             (self.changed)();
         }
-        match answer {
-            Ok(Value::Object(mut answer)) => {
-                answer.entry("ok").or_insert(json!(true));
-                Value::Object(answer)
-            }
-            Ok(_) => json!({ "ok": true }),
-            Err(problem) => json!({ "ok": false, "error": problem }),
-        }
+        finish(answer)
+    }
+
+    pub fn stop(&self) {
+        self.reader.stop();
+        *self.scope() = None;
     }
 
     fn answer(&self, request: &Value) -> Result<Value, String> {
@@ -315,13 +313,7 @@ impl Core {
         let text = |name: &str| request[name].as_str().ok_or_else(|| format!("{name} is missing"));
         let done = Ok(Value::Null);
         match name {
-            "state" => {
-                let mut state = self.state();
-                if let (Value::Object(all), Value::Object(more)) = (&mut state, (self.native)(request)) {
-                    all.extend(more);
-                }
-                Ok(state)
-            }
+            "state" => Ok(self.state()),
             "read" => self.read(request),
             "around" => self.around(request),
             "less" => self.resize(|_, now| now.checked_sub(1).ok_or("this is the smallest size".into())),
@@ -349,10 +341,7 @@ impl Core {
                 done
             }
             "stop" => {
-                self.reader.stop();
-                *self.scope() = None;
-                // The screen may still be waiting for a choice.
-                (self.native)(request);
+                self.stop();
                 done
             }
             "tell" => {
@@ -417,10 +406,6 @@ impl Core {
                 }
             }
             "help" => Ok(help()),
-            name if COMMANDS.iter().any(|c| c.0 == name) => match (self.native)(request) {
-                answer if answer["ok"] == false => Err(answer["error"].as_str().unwrap_or("that did not work").into()),
-                answer => Ok(answer),
-            },
             _ => Err(format!("there is no command called {name}; try help")),
         }
     }
@@ -428,6 +413,18 @@ impl Core {
     /// Whether a reading is under way, paused ones included.
     pub fn is_busy(&self) -> bool {
         self.reader.snapshot().status != Status::Idle
+    }
+}
+
+/// An answer the way every command gives it.
+pub fn finish(answer: Result<Value, String>) -> Value {
+    match answer {
+        Ok(Value::Object(mut answer)) => {
+            answer.entry("ok").or_insert(json!(true));
+            Value::Object(answer)
+        }
+        Ok(_) => json!({ "ok": true }),
+        Err(problem) => json!({ "ok": false, "error": problem }),
     }
 }
 
@@ -490,7 +487,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("infotransfer-core-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let options = Options { folder: folder.clone(), voice: folder.clone(), first_version: None, silent: true };
-        (Core::new(options, Box::new(|_| json!({ "ok": true })), Arc::new(|| {})), folder)
+        (Core::new(options, Arc::new(|| {})), folder)
     }
 
     #[test]
