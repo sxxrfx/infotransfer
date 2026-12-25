@@ -25,4 +25,5 @@ Preconditions:
 
 ## Gotchas
 
-- Asking for `state` uses processor time itself. Measure with `ps -o cputime= -p <pid>` before and after a rest without questions.
+- Asking for `state` uses processor time itself. Compare two readings with a rest without questions in between. `ps` rounds to hundredths of a second; `processor_ms` in `drive.py` does not.
+- macOS tells every program when another one asks for a permission (4 ms) or when a sound output comes or goes (up to 0.3 ms). So this feature is driven last, by itself.
