@@ -206,6 +206,8 @@ fn weights() -> [f32; REACH] {
 
 /// Something that empties a queue at the pace of real sound.
 pub trait Output: Send {
+    /// Done once beforehand: what takes long only the first time.
+    fn warm(&mut self) {}
     fn start(&mut self, queue: &Arc<Queue>) -> Result<(), String>;
     fn stop(&mut self);
     /// How long after a sample has reached the output it is heard.
@@ -337,6 +339,18 @@ fn own_speakers() -> Option<u32> {
     }
 }
 
+/// SAFETY: the unit must be disposed of.
+unsafe fn open_unit(kind: &[u8; 4]) -> Result<*mut c_void, i32> {
+    let description = Description { kind: code(b"auou"), subkind: code(kind), maker: code(b"appl"), flags: 0, mask: 0 };
+    let mut unit = null_mut();
+    // SAFETY: both calls get valid pointers, and a missing component is not opened.
+    unsafe {
+        let component = AudioComponentFindNext(null_mut(), &description);
+        let problem = if component.is_null() { -1 } else { AudioComponentInstanceNew(component, &mut unit) };
+        if problem == 0 { Ok(unit) } else { Err(problem) }
+    }
+}
+
 /// The Mac's current sound output; macOS moves it when the user picks another.
 #[derive(Default)]
 pub struct Speakers {
@@ -348,21 +362,24 @@ pub struct Speakers {
 unsafe impl Send for Speakers {}
 
 impl Output for Speakers {
+    /// The first unit takes 140 ms, the next ones 6.
+    fn warm(&mut self) {
+        // SAFETY: the unit is disposed of at once.
+        unsafe {
+            if let Ok(unit) = open_unit(b"def ") {
+                AudioComponentInstanceDispose(unit);
+            }
+        }
+    }
+
     fn start(&mut self, queue: &Arc<Queue>) -> Result<(), String> {
         self.stop();
         let fail = |what: &str, code: i32| if code == 0 { Ok(()) } else { Err(format!("{what} ({code})")) };
         let own = own_speakers();
-        let kind = if own.is_some() { b"ahal" } else { b"def " };
-        let description = Description { kind: code(b"auou"), subkind: code(kind), maker: code(b"appl"), flags: 0, mask: 0 };
-        let mut unit = null_mut();
         // SAFETY: plain calls into AudioToolbox with structures it copies. The
         // feed outlives the unit: `open` holds both and drops the unit first.
         unsafe {
-            let component = AudioComponentFindNext(null_mut(), &description);
-            if component.is_null() {
-                return Err("no sound output".into());
-            }
-            fail("open", AudioComponentInstanceNew(component, &mut unit))?;
+            let unit = open_unit(if own.is_some() { b"ahal" } else { b"def " }).map_err(|problem| format!("open ({problem})"))?;
             let mut tick = [1; 2];
             mach_timebase_info(&mut tick);
             let feed = self.open.insert((unit, Box::new(Feed { queue: queue.clone(), twice: false, tick: tick[0] as f64 / tick[1] as f64 })));

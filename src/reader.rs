@@ -344,6 +344,7 @@ struct Worker {
 
 impl Worker {
     fn run(&mut self, inbox: &Receiver<Order>) {
+        self.output.iter_mut().for_each(|output| output.warm());
         hurry();
         loop {
             let busy = self.session.is_some() || self.running;
