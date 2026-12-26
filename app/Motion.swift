@@ -63,7 +63,7 @@ final class Result: Press {
     let story: Core.Practised
     private let most: Int
     private var chosen: Int? { didSet { if chosen != oldValue { needsDisplay = true } } }
-    private var began = 0.0, link: CADisplayLink?
+    private var began = 0.0, link: CADisplayLink?, settled: () -> Void = {}
     override var round: CGFloat { 20 }
 
     init(_ story: Core.Practised) {
@@ -76,9 +76,10 @@ final class Result: Press {
     required init?(coder: NSCoder) { nil }
 
     /// Comes up over the picture. The number and the columns follow it.
-    func enter() {
-        guard !Motion.isOff else { return }
-        Motion.rise(self, by: bounds.height + 28, Motion.curtain)
+    func enter(then settled: @escaping () -> Void) {
+        guard !Motion.isOff else { return settled() }
+        self.settled = settled
+        Motion.rise(self, by: bounds.height + 16, Motion.curtain)
         began = CACurrentMediaTime() + 0.24
         link = displayLink(target: self, selector: #selector(tick))
         link?.add(to: .main, forMode: .common)
@@ -93,7 +94,9 @@ final class Result: Press {
     }
 
     @objc private func tick() {
-        CACurrentMediaTime() - began > Motion.count + 0.04 * Double(story.words.count) ? rest() : (needsDisplay = true)
+        guard CACurrentMediaTime() - began > Motion.count + 0.04 * Double(story.words.count) else { return needsDisplay = true }
+        rest()
+        settled()
     }
 
     // MARK: Pointing
@@ -149,7 +152,7 @@ final class Result: Press {
         let size = largest(200, in: CGSize(width: room, height: bounds.height * 0.36)) { set("\(wait)\u{a0}ms", $0) }
         let font = NSFont.systemFont(ofSize: size, weight: .bold), left = 34 - size * 0.06
         // The empty strip above the digits does not count as distance to the edge.
-        let top = 34 - (font.ascender - font.capHeight)
+        let top = 48 - (font.ascender - font.capHeight)
         set("\(Int(Double(wait) * Motion.eased(since / Motion.count, 4)))", size).draw(at: CGPoint(x: left, y: top))
         set("ms", size).draw(at: CGPoint(x: left + set("\(wait)\u{a0}", size).size().width, y: top))
         "from your key to Heart’s first sound".draw(in: CGRect(x: 34, y: top + font.ascender + 18, width: room, height: 24), 15, .semibold, Tile.limeInk)

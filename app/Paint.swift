@@ -103,11 +103,13 @@ final class Film: NSView {
         window == nil ? stop() : play(2)
     }
 
+    override func viewDidHide() { stop() }
+    override func viewDidUnhide() { play(2) }
     override func mouseEntered(with event: NSEvent) { play(1) }
 
     func play(_ times: Double) {
         stop()
-        guard window != nil, !Motion.isOff else { return }
+        guard window != nil, !isHidden, !Motion.isOff else { return }
         (plays, began, now) = (times, CACurrentMediaTime(), 0)
         link = displayLink(target: self, selector: #selector(step))
         link?.add(to: .main, forMode: .common)

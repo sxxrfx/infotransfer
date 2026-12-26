@@ -38,6 +38,12 @@ final class Windows: NSObject, NSWindowDelegate {
             window.title = name == "welcome" ? "Welcome to InfoTransfer" : "InfoTransfer Settings"
             (window.titleVisibility, window.titlebarAppearsTransparent, window.isReleasedWhenClosed) = (.hidden, true, false)
             (window.titlebarSeparatorStyle, window.isMovableByWindowBackground) = (.none, true)
+            if name == "welcome" {
+                // An empty toolbar puts the window's own buttons on the picture instead of across its corner.
+                let toolbar = NSToolbar()
+                toolbar.allowsDisplayModeCustomization = false
+                (window.toolbar, window.toolbarStyle) = (toolbar, .unified)
+            }
             // For the colours of the screen itself macOS takes twice the memory.
             (window.backgroundColor, window.colorSpace) = (Paint.back, .sRGB)
             window.delegate = self
@@ -286,12 +292,13 @@ final class Windows: NSObject, NSWindowDelegate {
         film?.setAccessibilityIdentifier(scene)
 
         guard step == 2, let practised, result?.story != practised else {
-            if step != 2 { result?.removeFromSuperview(); result = nil }
+            if step != 2, let result { result.removeFromSuperview(); self.result = nil; film?.isHidden = false }
             return
         }
         let new = Result(practised), old = result
         content.put(new, box.minX, box.minY, box.width, box.height)
-        new.enter()
+        film?.isHidden = false
+        new.enter { [weak self] in self?.film?.isHidden = true }
         result = new
         old?.removeFromSuperview()
     }
@@ -299,7 +306,7 @@ final class Windows: NSObject, NSWindowDelegate {
     private func welcome(_ content: Flipped) {
         let size = content.bounds.size, stage = (size.width * 0.51).rounded(), wide = size.width - stage - 96, x = stage + 48
         let key = settings.key == "fn" ? "Fn" : "right Option", isNew = seen.insert(step).inserted
-        picture(content, CGRect(x: 14, y: 14, width: stage - 14, height: size.height - 28))
+        picture(content, CGRect(x: 8, y: 8, width: stage - 8, height: size.height - 16))
 
         var y: CGFloat = 72, late = 0.0
         /// The parts rise one after the other, the first time a step is seen.
