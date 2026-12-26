@@ -1,281 +1,287 @@
-use crate::{assets::data_dir, reader::Preferences};
-use anyhow::Result;
-use serde::{Deserialize, Serialize};
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+//! What the user chose. Saving never leaves a moment where a good copy is missing.
 
-#[derive(Clone, Serialize, Deserialize)]
+use crate::page::Size;
+use crate::text::Entry;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Key {
+    #[default]
+    Option,
+    Fn,
+}
+
+/// Writes 1.3 as 1.3; a direct conversion would make it 1.2999999523162842.
+fn plain<S: serde::Serializer>(value: &f32, out: S) -> Result<S::Ok, S::Error> {
+    out.serialize_f64((f64::from(*value) * 100.0).round() / 100.0)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub speech: Preferences,
-    pub activation_key: crate::activation::KeyPreference,
-    pub sound_defaults_version: u8,
-    /// Look for signed updates on GitHub once a day.
-    pub check_updates: bool,
+    pub key: Key,
+    /// How much a tap reads when nothing is selected.
+    pub begin: Size,
+    #[serde(serialize_with = "plain")]
+    pub speed: f32,
+    /// Seconds of silence added between paragraphs.
+    #[serde(serialize_with = "plain")]
+    pub silence: f32,
+    pub softer: bool,
+    pub own_words: Vec<Entry>,
+    pub welcomed: bool,
+    /// Show the picture in the menu bar all the time, not only while reading.
+    pub menu_bar: bool,
+    /// Anything a newer version wrote is kept as it is.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
+
 impl Default for Settings {
     fn default() -> Self {
-        Self {
-            speech: Default::default(),
-            activation_key: Default::default(),
-            sound_defaults_version: 1,
-            check_updates: true,
+        Settings {
+            key: Key::Option,
+            begin: Size::Paragraph,
+            speed: 1.25,
+            silence: 0.5,
+            softer: true,
+            own_words: vec![],
+            welcomed: false,
+            menu_bar: false,
+            other: Map::new(),
         }
     }
 }
+
+pub const SPEEDS: (f32, f32) = (0.75, 2.0);
+
 impl Settings {
-    /// Loads saved settings. A value that cannot be used is reset on its own, and the
-    /// message names what was reset.
-    pub fn load() -> Result<(Self, Option<String>)> {
-        let path = data_dir().join("settings.json");
-        if !path.exists() {
-            return Ok((Self::default(), None));
-        }
-        let bytes = fs::read(&path)?;
-        let keep_copy = || {
-            // The next save overwrites this file, so keep the user's dictionary recoverable.
-            let _ = fs::write(path.with_extension("json.bak"), &bytes);
-        };
-        let (value, reset) = Self::from_json(&bytes).inspect_err(|_| keep_copy())?;
-        if reset.is_empty() {
-            return Ok((value, None));
-        }
-        keep_copy();
-        Ok((
-            value,
-            Some(format!(
-                "Reset {} that could not be loaded. A copy is in settings.json.bak.",
-                reset.join(", ")
-            )),
-        ))
+    pub fn tidy(mut self) -> Self {
+        let within = |v: f32, low: f32, high: f32, usual: f32| if v.is_finite() { v.clamp(low, high) } else { usual };
+        self.speed = (within(self.speed, SPEEDS.0, SPEEDS.1, 1.25) * 20.0).round() / 20.0;
+        self.silence = (within(self.silence, 0.0, 2.0, 0.5) * 10.0).round() / 10.0;
+        self.own_words.retain(|e| !e.word.trim().is_empty() && !e.say.trim().is_empty());
+        self
     }
-    fn from_json(bytes: &[u8]) -> Result<(Self, Vec<&'static str>)> {
-        let raw: serde_json::Value = serde_json::from_slice(bytes)?;
-        let legacy = raw
-            .get("sound_defaults_version")
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0)
-            == 0;
-        let mut reset = Vec::new();
-        let mut value: Self = match serde_json::from_value(raw.clone()) {
-            Ok(value) => value,
-            Err(_) => {
-                reset.push("unreadable settings");
-                Self::lenient(&raw)
-            }
+
+    /// A copy with some values replaced; says plainly what is wrong with bad ones.
+    pub fn with(&self, changes: &Map<String, Value>) -> Result<Self, String> {
+        let Value::Object(mut all) = serde_json::to_value(self).map_err(|e| e.to_string())? else {
+            return Err("settings are not a list of names and values".into());
         };
-        // Replace the previous automatic gap defaults once; preserve custom gaps.
-        if legacy
-            && value.speech.sound.sentence_pause_ms == 300
-            && value.speech.sound.paragraph_pause_ms == 650
-        {
-            value.speech.sound.sentence_pause_ms = 0;
-            value.speech.sound.paragraph_pause_ms = 0;
-        }
-        value.sound_defaults_version = 1;
-        // One unusable value resets that value, not the whole saved configuration.
-        if value.speech.sound.validate().is_err() {
-            value.speech.sound = Default::default();
-            reset.push("sound settings");
-        }
-        let mut dictionary = Vec::new();
-        for entry in std::mem::take(&mut value.speech.dictionary) {
-            dictionary.push(entry);
-            if crate::dictionary::validate(&dictionary).is_err() {
-                dictionary.pop();
-                if !reset.contains(&"dictionary entries") {
-                    reset.push("dictionary entries");
-                }
+        for (name, value) in changes {
+            if !all.contains_key(name) {
+                return Err(format!("there is no setting called {name}"));
             }
+            all.insert(name.clone(), value.clone());
         }
-        value.speech.dictionary = dictionary;
-        if !crate::voices::available(value.speech.voice) {
-            value.speech.voice = 0;
-        }
-        if !(0.75..=2.).contains(&value.speech.speed) {
-            value.speech.speed = 1.;
-            reset.push("speed");
-        }
-        Ok((value, reset))
-    }
-    /// Keeps every field, and every dictionary entry, that still has a usable type.
-    fn lenient(raw: &serde_json::Value) -> Self {
-        let mut value = serde_json::to_value(Self::default()).expect("serialize settings");
-        merge_fields::<Self>(&mut value, raw, "speech");
-        if let Some(saved) = raw.get("speech") {
-            let mut speech = value["speech"].take();
-            merge_fields::<Preferences>(&mut speech, saved, "dictionary");
-            if let Some(entries) = saved.get("dictionary").and_then(|value| value.as_array()) {
-                speech["dictionary"] = entries
-                    .iter()
-                    .filter(|entry| {
-                        serde_json::from_value::<crate::dictionary::WordReplacement>(
-                            (*entry).clone(),
-                        )
-                        .is_ok()
-                    })
-                    .cloned()
-                    .collect();
-            }
-            value["speech"] = speech;
-        }
-        serde_json::from_value(value).unwrap_or_default()
+        let new: Settings = serde_json::from_value(Value::Object(all)).map_err(|e| e.to_string())?;
+        Ok(new.tidy())
     }
 }
 
-/// Copies each saved field into `target` only while `T` still deserializes.
-fn merge_fields<T: serde::de::DeserializeOwned>(
-    target: &mut serde_json::Value,
-    saved: &serde_json::Value,
-    skip: &str,
-) {
-    let (Some(saved), Some(object)) = (saved.as_object(), target.as_object_mut()) else {
-        return;
-    };
-    for (key, item) in saved {
-        if key == skip {
-            continue;
+pub struct Store {
+    folder: PathBuf,
+}
+
+impl Store {
+    pub fn new(folder: &Path) -> Self {
+        Store { folder: folder.to_path_buf() }
+    }
+    fn path(&self, name: &str) -> PathBuf {
+        self.folder.join(name)
+    }
+
+    /// The settings, and a sentence for the user if something had to be repaired.
+    pub fn load(&self) -> (Settings, Option<&'static str>) {
+        let read = |name: &str| fs::read(self.path(name)).map(|bytes| serde_json::from_slice::<Settings>(&bytes).ok());
+        let backup = || read("settings.backup.json").ok().flatten();
+        match read("settings.json") {
+            Ok(Some(settings)) => (settings.tidy(), None),
+            Ok(None) => {
+                // Keep the damaged file: it may still hold something to rescue.
+                let _ = fs::copy(self.path("settings.json"), self.path("settings.damaged.json"));
+                match backup() {
+                    Some(settings) => (settings.tidy(), Some("Your settings file was damaged, so the last good copy is in use.")),
+                    None => (Settings::default(), Some("Your settings file was damaged, so settings are back to normal. The old file is kept.")),
+                }
+            }
+            Err(e) => match backup() {
+                Some(settings) if e.kind() == io::ErrorKind::NotFound => (settings.tidy(), Some("Your settings file was missing, so the last good copy is in use.")),
+                None if e.kind() == io::ErrorKind::NotFound => (Settings::default(), None),
+                Some(settings) => (settings.tidy(), Some("Your settings file could not be opened, so the last good copy is in use.")),
+                None => (Settings::default(), Some("Your settings file could not be opened, so settings are back to normal. The old file is kept.")),
+            },
         }
-        let previous = object.insert(key.clone(), item.clone());
-        if serde_json::from_value::<T>(serde_json::Value::Object(object.clone())).is_err() {
-            match previous {
-                Some(previous) => object.insert(key.clone(), previous),
-                None => object.remove(key),
-            };
+    }
+
+    /// Writes the copy first and then the file itself, each beside the old one
+    /// and then swapped, so that one of the two is good at any moment.
+    pub fn save(&self, settings: &Settings) -> io::Result<()> {
+        fs::create_dir_all(&self.folder)?;
+        let bytes = serde_json::to_vec_pretty(settings)?;
+        let main = self.path("settings.json");
+        if fs::read(&main).is_err_and(|e| e.kind() != io::ErrorKind::NotFound) {
+            fs::rename(&main, self.path("settings.damaged.json"))?;
         }
+        for name in ["settings.backup", "settings"] {
+            let new = self.path(&format!("{name}.new.json"));
+            write_through(&new, &bytes)?;
+            fs::rename(new, self.path(&format!("{name}.json")))?;
+        }
+        File::open(&self.folder)?.sync_all()
+    }
+
+    /// Settings from the first InfoTransfer, read once and never written.
+    pub fn from_first_version(path: &Path) -> Option<Settings> {
+        let old: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        let speech = &old["speech"];
+        let sound = &speech["sound"];
+        let usual = Settings::default();
+        let own_words = speech["dictionary"].as_array().into_iter().flatten().filter_map(|entry| {
+            Some(Entry { word: entry["word"].as_str()?.into(), say: entry["replacement"].as_str()?.into() })
+        });
+        let settings = Settings {
+            key: if old["activation_key"] == "fn" { Key::Fn } else { Key::Option },
+            speed: speech["speed"].as_f64().map_or(usual.speed, |v| v as f32),
+            silence: sound["paragraph_pause_ms"].as_f64().map_or(usual.silence, |v| v as f32 / 1000.0),
+            softer: sound["tone"].as_str().is_none_or(|t| t == "Soft"),
+            own_words: own_words.collect(),
+            ..usual
+        };
+        Some(settings.tidy())
     }
 }
 
-pub struct SettingsWriter {
-    tx: crossbeam_channel::Sender<Settings>,
-}
-impl SettingsWriter {
-    pub fn start(report: async_channel::Sender<String>) -> Self {
-        let (tx, rx) = crossbeam_channel::unbounded::<Settings>();
-        std::thread::Builder::new()
-            .name("settings-storage".into())
-            .spawn(move || {
-                while let Ok(mut value) = rx.recv() {
-                    if let Some(latest) = rx.try_iter().last() {
-                        value = latest;
-                    }
-                    if save(&value).is_err() {
-                        let _ = report.try_send(
-                            "Settings could not be saved. Check available disk space.".into(),
-                        );
-                    }
-                }
-            })
-            .expect("start settings writer");
-        Self { tx }
-    }
-    pub fn save(&self, settings: &Settings) {
-        let _ = self.tx.send(settings.clone());
-    }
-}
-fn save(settings: &Settings) -> Result<()> {
-    let directory = data_dir();
-    fs::create_dir_all(&directory)?;
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
-    let path: PathBuf = directory.join("settings.json");
-    let staging = directory.join("settings.json.new");
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&staging)?;
-    file.set_permissions(fs::Permissions::from_mode(0o600))?;
-    serde_json::to_writer(&file, settings)?;
-    file.sync_all()?;
-    fs::rename(staging, path)?;
-    Ok(())
+fn write_through(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn folder(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("infotransfer-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        path
+    }
+
+    fn with_speed(speed: f32) -> Settings {
+        Settings { speed, own_words: vec![Entry { word: "PR".into(), say: "pull request".into() }], ..Default::default() }
+    }
 
     #[test]
-    fn legacy_shortcuts_are_removed_without_losing_speech_preferences() {
-        let saved = r#"{"speech":{"voice":8,"speed":1.25,"memory_saver":true},"bindings":[{"key":11,"modifiers":8},{"key":0,"modifiers":3},{"key":49,"modifiers":8},{"key":53,"modifiers":8}]}"#;
-        let settings: Settings = serde_json::from_str(saved).unwrap();
-        // Index 8 was Heart in the old catalog; removed voices and indexes load as Heart.
-        assert_eq!(settings.speech.voice, 0);
-        assert_eq!(settings.speech.speed, 1.25);
-        assert!(settings.speech.memory_saver);
-        assert_eq!(
-            settings.activation_key,
-            crate::activation::KeyPreference::Auto
-        );
-        let persisted = serde_json::to_value(settings).unwrap();
-        assert!(persisted.get("bindings").is_none());
+    fn settings_come_back_after_saving() {
+        let folder = folder("save");
+        let store = Store::new(&folder);
+        assert_eq!(store.load(), (Settings::default(), None));
+        store.save(&with_speed(1.5)).unwrap();
+        assert_eq!(store.load(), (with_speed(1.5), None));
+        fs::remove_dir_all(folder).unwrap();
     }
+
     #[test]
-    fn one_invalid_value_does_not_reset_the_dictionary() {
-        let saved = br#"{"speech":{"voice":99,"speed":9.0,"dictionary":[{"word":"k8s","replacement":"kubernetes","match_case":false}]}}"#;
-        let loaded = Settings::from_json(saved).unwrap().0;
-        assert_eq!(loaded.speech.voice, 0);
-        assert_eq!(loaded.speech.speed, 1.);
-        assert_eq!(loaded.speech.dictionary[0].replacement, "kubernetes");
+    fn a_damaged_or_missing_file_falls_back_to_the_last_good_copy() {
+        let folder = folder("damaged");
+        let store = Store::new(&folder);
+        store.save(&with_speed(1.5)).unwrap();
+        for damage in [&b"{\"speed\": 1."[..], b"", b"\0\0\0\0", b"[1,2]"] {
+            fs::write(folder.join("settings.json"), damage).unwrap();
+            let (settings, told) = store.load();
+            assert_eq!(settings, with_speed(1.5));
+            assert!(told.is_some());
+            assert_eq!(fs::read(folder.join("settings.damaged.json")).unwrap(), damage);
+        }
+        store.save(&with_speed(2.0)).unwrap();
+        fs::remove_file(folder.join("settings.json")).unwrap();
+        assert_eq!(store.load().0, with_speed(2.0), "the copy has the last change too");
+        fs::remove_dir_all(folder).unwrap();
     }
+
     #[test]
-    fn activation_key_choice_is_persisted() {
-        let settings = Settings {
-            activation_key: crate::activation::KeyPreference::RightOption,
-            ..Default::default()
-        };
-        let saved = serde_json::to_vec(&settings).unwrap();
-        let loaded: Settings = serde_json::from_slice(&saved).unwrap();
-        assert_eq!(loaded.activation_key, settings.activation_key);
+    fn nothing_is_overwritten_when_the_backup_cannot_be_made() {
+        let folder = folder("backup");
+        let store = Store::new(&folder);
+        store.save(&with_speed(1.5)).unwrap();
+        fs::create_dir_all(folder.join("settings.backup.new.json")).unwrap();
+        assert!(store.save(&with_speed(2.0)).is_err());
+        assert_eq!(store.load(), (with_speed(1.5), None));
+        fs::remove_dir_all(folder).unwrap();
     }
+
     #[test]
-    fn natural_pacing_migrates_only_the_old_automatic_gaps() {
-        let legacy = br#"{"speech":{"sound":{"sentence_pause_ms":300,"paragraph_pause_ms":650}}}"#;
-        let loaded = Settings::from_json(legacy).unwrap().0;
-        assert_eq!(loaded.speech.sound.sentence_pause_ms, 0);
-        assert_eq!(loaded.speech.sound.paragraph_pause_ms, 0);
-        let custom = br#"{"speech":{"sound":{"sentence_pause_ms":200,"paragraph_pause_ms":450}}}"#;
-        assert_eq!(
-            Settings::from_json(custom)
-                .unwrap()
-                .0
-                .speech
-                .sound
-                .sentence_pause_ms,
-            200
-        );
-        let saved = br#"{"sound_defaults_version":1,"speech":{"sound":{"sentence_pause_ms":300,"paragraph_pause_ms":650}}}"#;
-        assert_eq!(
-            Settings::from_json(saved)
-                .unwrap()
-                .0
-                .speech
-                .sound
-                .sentence_pause_ms,
-            300
-        );
+    fn a_file_that_cannot_be_opened_is_kept() {
+        let folder = folder("closed");
+        let store = Store::new(&folder);
+        store.save(&with_speed(1.5)).unwrap();
+        let shut = |name: &str, mode| fs::set_permissions(folder.join(name), Permissions::from_mode(mode)).unwrap();
+        shut("settings.json", 0o000);
+        assert_eq!(store.load().0, with_speed(1.5));
+        store.save(&Settings::default()).unwrap();
+        shut("settings.damaged.json", 0o600);
+        let kept: Settings = serde_json::from_slice(&fs::read(folder.join("settings.damaged.json")).unwrap()).unwrap();
+        assert_eq!(kept, with_speed(1.5));
+        fs::remove_dir_all(folder).unwrap();
     }
+
     #[test]
-    fn one_bad_dictionary_entry_or_sound_value_keeps_everything_else() {
-        let saved = br#"{"activation_key":"right_option","speech":{"speed":1.5,"sound":{"volume":9.0},"dictionary":[{"word":"k8s","replacement":"kubernetes","match_case":false},{"word":"K8S","replacement":"duplicate","match_case":false},{"word":"","replacement":"empty","match_case":false}]}}"#;
-        let (loaded, reset) = Settings::from_json(saved).unwrap();
-        assert_eq!(loaded.speech.speed, 1.5);
-        assert_eq!(
-            loaded.activation_key,
-            crate::activation::KeyPreference::RightOption
-        );
-        assert_eq!(loaded.speech.sound.volume, 1.);
-        assert_eq!(loaded.speech.dictionary.len(), 1);
-        assert_eq!(loaded.speech.dictionary[0].replacement, "kubernetes");
-        assert_eq!(reset, ["sound settings", "dictionary entries"]);
+    fn a_save_cut_short_at_any_step_leaves_good_settings() {
+        let folder = folder("cut");
+        let store = Store::new(&folder);
+        store.save(&with_speed(1.5)).unwrap();
+        for leftover in ["settings.new.json", "settings.backup.new.json"] {
+            fs::write(folder.join(leftover), b"{\"spe").unwrap();
+            assert_eq!(store.load(), (with_speed(1.5), None));
+        }
+        store.save(&with_speed(1.75)).unwrap();
+        assert_eq!(store.load(), (with_speed(1.75), None));
+        fs::remove_dir_all(folder).unwrap();
     }
+
     #[test]
-    fn a_field_with_the_wrong_type_is_reset_alone() {
-        let saved = br#"{"check_updates":false,"speech":{"speed":"fast","memory_saver":true,"dictionary":[{"word":"k8s","replacement":"kubernetes","match_case":false},{"word":5}]}}"#;
-        let (loaded, reset) = Settings::from_json(saved).unwrap();
-        assert!(!loaded.check_updates);
-        assert!(loaded.speech.memory_saver);
-        assert_eq!(loaded.speech.speed, 1.);
-        assert_eq!(loaded.speech.dictionary.len(), 1);
-        assert_eq!(reset, ["unreadable settings"]);
+    fn bad_values_are_refused_or_brought_into_range() {
+        let change = |text: &str| Settings::default().with(serde_json::from_str::<Value>(text).unwrap().as_object().unwrap());
+        assert_eq!(change(r#"{"speed": 9}"#).unwrap().speed, 2.0);
+        assert!(change(r#"{"speed": "fast"}"#).is_err());
+        assert!(change(r#"{"sped": 1}"#).unwrap_err().contains("sped"));
+        assert_eq!(change(r#"{"begin": "page"}"#).unwrap().begin, Size::Page);
+        assert!(change(r#"{"begin": "chapter"}"#).is_err());
+    }
+
+    #[test]
+    fn unknown_values_from_a_newer_version_survive() {
+        let folder = folder("newer");
+        let store = Store::new(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("settings.json"), r#"{"speed":1.5,"later":{"a":1}}"#).unwrap();
+        let (settings, _) = store.load();
+        store.save(&settings).unwrap();
+        assert!(fs::read_to_string(folder.join("settings.json")).unwrap().contains("later"));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_first_version_is_read_and_left_alone() {
+        let folder = folder("first");
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("old.json");
+        let old = r#"{"speech":{"speed":1.5,"sound":{"paragraph_pause_ms":700,"tone":"Warm"},"dictionary":[{"word":"repo","replacement":"repository","match_case":false}]},"activation_key":"fn"}"#;
+        fs::write(&path, old).unwrap();
+        let settings = Store::from_first_version(&path).unwrap();
+        assert_eq!((settings.speed, settings.silence, settings.softer, settings.key), (1.5, 0.7, false, Key::Fn));
+        assert_eq!(settings.own_words, [Entry { word: "repo".into(), say: "repository".into() }]);
+        assert_eq!(fs::read_to_string(&path).unwrap(), old);
+        assert_eq!(Store::from_first_version(&folder.join("none.json")), None);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

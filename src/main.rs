@@ -1,26 +1,8 @@
-mod ui;
-
 fn main() {
-    #[cfg(feature = "visual-test")]
-    if std::env::args().any(|argument| argument == "--render-components") {
-        ui::capture_component_previews().expect("render GPUI components");
-        return;
-    }
-    if infotransfer::native::activate_existing() {
-        return;
-    }
-    let _instance = match infotransfer::instance::Instance::acquire(
-        &infotransfer::assets::data_dir().join("app.lock"),
-    ) {
-        Ok(Some(instance)) => instance,
-        Ok(None) => {
-            infotransfer::native::activate_existing();
-            return;
-        }
-        Err(error) => {
-            eprintln!("Could not start InfoTransfer: {error:#}");
-            std::process::exit(1);
-        }
-    };
-    ui::run();
+    let words: Vec<String> = std::env::args_os().skip(1).map(|w| w.to_string_lossy().into_owned()).collect();
+    std::process::exit(match words.first().map(String::as_str) {
+        Some("--login") => infotransfer::login::run(words.get(1).map_or("ask", String::as_str)),
+        Some(_) => infotransfer::line::command_line(&words),
+        None => infotransfer::app::run(),
+    });
 }
