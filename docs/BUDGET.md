@@ -10,10 +10,10 @@ The aim was ten times better than the old app. Both ran on the same MacBook Air 
 | Start to ready | 478 ms | 60 ms | 47 ms | 10x |
 | Key release to first sound | 175 ms | 16 ms | 14.8 ms | 12x |
 | of that, ours | | | 0.5 ms | |
-| Lines of code | 17,133 | 1,713 | 13,819 | 1.2x |
+| Lines of code | 17,133 | 1,713 | 13,831 | 1.2x |
 
-**The lines missed their aim by far.** The app itself went from 12,514 lines to 9,534, tools from 3,245 to 597, and
-tests from 1,374 to 3,688. Four parts that the old app took from libraries are ours now, and their lines were not in the
+**The lines missed their aim by far.** The app itself went from 12,514 lines to 9,545, tools from 3,245 to 597, and
+tests from 1,374 to 3,689. Four parts that the old app took from libraries are ours now, and their lines were not in the
 old count: the voice, the pronunciation, the sound output and the calls to macOS. The split into two programs and
 the checks added about 4,500 lines to the first version of the new app, and the new look, the silent tests and the last fixes 600 more.
 

@@ -1,6 +1,6 @@
 # What was checked
 
-Commit `COMMIT`, the release build, on 26 December 2026, on a MacBook Air M4 with macOS 27.4.
+Commit `5e1cf31`, the release build, on 26 December 2026, on a MacBook Air M4 with macOS 27.4.
 
 ## Every feature, in the built app
 
