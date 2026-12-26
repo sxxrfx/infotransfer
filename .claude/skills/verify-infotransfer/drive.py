@@ -25,6 +25,8 @@ PROOF = REPO / "target/proof"
 PAGE = PROOF / "page"
 FIRST = "The first warm week of spring brings the cherry trees into flower, all at once."
 SECOND = "The petals last about ten days. A single night of rain can bring them down, which is part of why everyone goes to look."
+# The command in PATH can be a wrapper that takes 0.35 s each time, and the program itself takes 0.01.
+CUA = shutil.which("/Applications/CuaDriver.app/Contents/MacOS/cua-driver") or "cua-driver"
 
 
 class Failed(Exception):
@@ -120,7 +122,7 @@ class Copy:
         # What was read in one session can only be pressed in the same one.
         what = json.dumps({"session": "verify", **what})
         for _ in range(60):
-            done = subprocess.run(["cua-driver", "call", tool, what, "--socket", "home/drive.sock"], cwd=self.folder, capture_output=True, text=True)
+            done = subprocess.run([CUA, "call", tool, what, "--socket", "home/drive.sock"], cwd=self.folder, capture_output=True, text=True)
             if done.stdout.strip().startswith("{"):
                 answer = json.loads(done.stdout)
                 if "refusal" in answer:
@@ -152,17 +154,24 @@ class Copy:
 
     def click(self, name):
         """Presses a control through macOS accessibility, as VoiceOver would. No pointer moves."""
+        look = lambda: self.find(f"control called {name}", lambda c: c["label"].startswith(name) and "AXPress" in c.get("actions", []))
+        control = look()
         for _ in range(5):
-            control = self.find(f"control called {name}", lambda c: c["label"].startswith(name) and "AXPress" in c.get("actions", []))
             try:
                 done = self.cua("click", **control["at"])
-            except Failed as moved:
-                done = {"effect": "refused", "why": str(moved)}
-            # The bar moves along with the words, and cua-driver presses nothing that has moved since it looked.
-            if done.get("effect") != "refused":
-                break
+            except Failed as refusal:
+                if "stale_element_token" not in str(refusal):
+                    raise
+                done = {"effect": "refused", "why": str(refusal)}
             self.log(f"$ cua-driver click \"{control['label']}\"\n{json.dumps(done)[:300]}")
-        self.log(f"$ cua-driver click \"{control['label']}\"\n{json.dumps(done)[:300]}")
+            if done.get("effect") != "refused":
+                return
+            # The bar moves along with the words, and cua-driver refuses what has moved since it looked. Sometimes it says
+            # so after the press. Then the control may be gone, and the next check tells whether the press worked.
+            try:
+                control = look()
+            except Failed:
+                return
 
     def display(self):
         """A screen of its own, so that nothing on the user's is looked at. Gives the place of its corner."""
@@ -913,7 +922,7 @@ def doctor():
         look(f"it is newer than its source (built {build()[1]}, commit {build()[0]})", CORE.stat().st_mtime > newest, "sh app/build.sh")
         look("its signature is whole", subprocess.run(["codesign", "--verify", "--deep", APP], capture_output=True).returncode == 0, "sh app/build.sh")
     look("the screen is not locked", not locked(), "wait until the user is back; do not unlock it")
-    look("cua-driver is installed", shutil.which("cua-driver"), "clicks need it; see docs/TRY-IT.md")
+    look("cua-driver is installed", shutil.which(CUA), "clicks need it; see docs/TRY-IT.md")
     if good:
         prepare()
         copy = Copy("doctor").open()
