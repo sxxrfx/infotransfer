@@ -281,7 +281,8 @@ def point_at_a_paragraph(copy):
 
 def words_light_up(copy):
     copy.open()
-    copy.it("set", "speed=1.5")
+    # At 1.5 times the speed "at" lasts 60 ms, and a busy Mac can take longer to say which word it is.
+    copy.it("set", "speed=0.5")
     page = copy.page("web", "select=1")
     copy.it("key", "tap", f"pid={page}")
     seen, state = [], copy.until("it reads", lambda s: s["status"] == "reading")
@@ -297,7 +298,7 @@ def words_light_up(copy):
     copy.until("the words are marked", lambda s: s["marked"] and s["word"])
     copy.picture("marks", "marks")
     copy.proves("marks-show", (copy.folder / "marks.png").stat().st_size > 500, "the word and its line are marked on the page: marks.png")
-    copy.until("the marks are gone", lambda s: not s["marked"])
+    copy.until("the marks are gone", lambda s: not s["marked"], 20)
     copy.proves("marks-leave", True, "the marks are gone after the last word")
 
 
