@@ -6,11 +6,12 @@ enum Motion {
     static var isOff: Bool { App.still || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     static let curtain = 0.48, long = 0.9, count = 0.95
 
-    /// Slides a view up to where it already is.
+    /// Slides a view up to where it already is. It lies in a flipped view, so more is further down.
     static func rise(_ view: NSView, by way: CGFloat, _ seconds: Double = long, after delay: Double = 0) {
-        guard !isOff, let layer = view.layer, let above = layer.superlayer else { return }
+        view.wantsLayer = true
+        guard !isOff, let layer = view.layer else { return }
         let move = CABasicAnimation(keyPath: "transform.translation.y")
-        (move.fromValue, move.toValue, move.duration) = (above.contentsAreFlipped() ? way : -way, 0, seconds)
+        (move.fromValue, move.toValue, move.duration) = (way, 0, seconds)
         (move.beginTime, move.fillMode) = (CACurrentMediaTime() + delay, .backwards)
         move.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
         layer.add(move, forKey: "rise")
