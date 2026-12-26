@@ -253,21 +253,22 @@ final class Windows: NSObject, NSWindowDelegate {
             guard !now.word.isEmpty, !now.say.isEmpty else { return }
             if isNew { teaching = nil }
             fields.filter { $0.word == place }.forEach { $0.word = now.word }
-            Core.run("say-as", ["word": now.word, "say": now.say, "instead": word.word])
+            Core.run("say-as", ["word": now.word, "say": now.say, "instead": place])
         }
-        panel.word(Field("Written", word.word, of: place) { save(\.word, $0) }, Field("Said as", word.say, of: place) { save(\.say, $0) },
-                   Button("Remove", .plain) { [self] in
-                       if let typing, typing.word == place {
-                           typing.delegate = nil
-                           window?.makeFirstResponder(nil)
-                       }
-                       guard isNew else {
-                           gone = word
-                           return Core.run("forget", ["word": word.word])
-                       }
-                       teaching = nil
-                       build()
-                   })
+        let remove = Button("Remove", .plain) { [self] in
+            if let typing, typing.word == place {
+                typing.delegate = nil
+                window?.makeFirstResponder(nil)
+            }
+            guard isNew else {
+                gone = word
+                return Core.run("forget", ["word": word.word])
+            }
+            teaching = nil
+            build()
+        }
+        remove.savesTyping = false
+        panel.word(Field("Written", word.word, of: place) { save(\.word, $0) }, Field("Said as", word.say, of: place) { save(\.say, $0) }, remove)
     }
 
     // MARK: Welcome
@@ -418,7 +419,7 @@ final class Window: NSWindow {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let command = event.modifierFlags.intersection([.command, .option, .control]) == .command
-        if command, let act = Self.keys[event.charactersIgnoringModifiers ?? ""], NSApp.sendAction(act, to: nil, from: self) { return true }
+        if command, let act = Self.keys[event.charactersIgnoringModifiers ?? ""], (firstResponder ?? self).tryToPerform(act, with: self) { return true }
         return super.performKeyEquivalent(with: event)
     }
 
