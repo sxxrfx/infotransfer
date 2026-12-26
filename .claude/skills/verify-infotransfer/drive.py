@@ -482,13 +482,24 @@ def silence_between_paragraphs(copy):
     pauses = {}
     for silence in (0, 1.5):
         copy.it("set", f"silence={silence}", "speed=1.5")
-        # The words around the silence are long, so that a busy Mac does not look only when they are over.
-        copy.it("read", "Warm afternoons.\n\nUnfortunately cold nights.")
-        copy.until("the second word", lambda s: s["word"] and s["word"]["text"].startswith("afternoons"))
-        start = time.monotonic()
-        copy.until("the second paragraph", lambda s: s["word"] and s["word"]["text"] == "Unfortunately")
-        pauses[silence] = time.monotonic() - start
-        copy.it("stop")
+        for _ in range(5):
+            copy.it("read", "Warm afternoons.\n\nUnfortunately cold nights.")
+            looks, starts = [time.monotonic()], []
+            for word in ("afternoons", "Unfortunately"):
+                while (copy.state()["word"] or {"text": ""})["text"] != word:
+                    time.sleep(0.01)
+                    looks.append(time.monotonic())
+                    if looks[-1] - looks[0] > 15:
+                        raise Failed(f"{word} never came")
+                looks.append(time.monotonic())
+                starts.append(looks[-1])
+            copy.it("stop")
+            pauses[silence] = starts[1] - starts[0]
+            late = max(b - a for a, b in zip(looks, looks[1:]))
+            copy.log(f"= {pauses[silence]:.2f} s with {silence} s of silence; the longest time between two looks was {late:.2f} s")
+            # A busy Mac can hold up the look itself. Then the time says nothing about the app.
+            if late < 0.1:
+                break
     more = pauses[1.5] - pauses[0]
     copy.proves("silence-length", 1.3 < more < 1.7, f"from \"afternoons\" to \"Unfortunately\" took {pauses[0]:.2f} s without silence and {pauses[1.5]:.2f} s with 1.5 s of it")
     copy.it("show", "settings")
@@ -906,7 +917,7 @@ def drive(journey):
 
 
 def build():
-    commit = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=REPO, capture_output=True, text=True).stdout.strip()
+    commit = subprocess.run(["git", "describe", "--always", "--dirty", "--exclude=*"], cwd=REPO, capture_output=True, text=True).stdout.strip()
     made = time.strftime("%Y-%m-%d %H:%M", time.localtime(CORE.stat().st_mtime))
     return commit, made
 
