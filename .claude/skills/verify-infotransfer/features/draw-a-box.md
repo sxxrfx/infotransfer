@@ -10,7 +10,7 @@ The user holds the reading key and drags over anything on the screen. The text i
 - `box-escape` never starts after Escape.
 - `box-late` never interrupts a newer reading.
 - `area-command` does the same from the command line.
-- `box-unprepared` reads the box within seconds also while macOS prepares text recognition.
+- `box-unprepared` reads the box within seconds also when macOS has not prepared text recognition.
 
 ## How to get to it (user POV)
 
@@ -32,5 +32,5 @@ Preconditions:
 ## Gotchas
 
 - `draw` is refused until the hint is there.
-- macOS prepares text recognition for the first picture and throws that away whenever the disk is nearly full. Preparing takes 5 to 60 seconds. Meanwhile a box takes 1 to 2 seconds instead of 0.2, and the letters are read the quick way.
+- macOS prepares text recognition for the first picture and throws that away whenever the disk is nearly full. Preparing takes 5 to 70 seconds. The first box then takes up to 7 seconds, further ones are read the quick way at once, and that way gets some words wrong.
 - Text in pictures needs the Screen Recording permission of the program that runs `drive.py`.

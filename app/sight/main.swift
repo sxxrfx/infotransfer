@@ -1,42 +1,68 @@
-// The helper that looks at a part of the screen, or at one window there: Sight x y width height hidden [window] [quick]
+// The helper that looks at a part of the screen, or at one window there: Sight x y width height hidden [window]
 // `hidden` is the program whose windows are left out.
-// Without numbers it only gets ready.
+// It starts itself again with the picture and `read` or `quick` at the end. Without words it only gets ready.
 
 import AppKit
 import ScreenCaptureKit
 import Vision
 
 enum Look {
-    static func run(_ numbers: [Double]) async -> Int32 {
-        let ready = numbers.count >= 5, area = ready ? CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]) : .zero
-        guard let image = ready ? try? await picture(of: area, hiding: numbers[4], window: numbers.dropFirst(5).first) : practice() else { return 1 }
-        return answer(image, area)
+    /// While a program that took a picture lives, macOS gives no other one a picture. So this one ends at once.
+    static func take(_ numbers: [Double]) async -> Int32 {
+        guard numbers.count >= 5 else { return 1 }
+        let area = CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+        guard let image = try? await picture(of: area, hiding: numbers[4], window: numbers.dropFirst(5).first) else { return 1 }
+        return pass(image, area, "read") == nil ? 1 : 0
     }
 
+    /// Starts this program again with the picture. The answer goes where ours would.
+    private static func pass(_ image: CGImage, _ area: CGRect, _ way: String) -> Process? {
+        let again = Process(), pipe = Pipe()
+        again.executableURL = Bundle.main.executableURL
+        again.arguments = [area.minX, area.minY, area.width, area.height].map { "\($0)" } + [way]
+        again.standardInput = pipe
+        guard let data = NSBitmapImageRep(cgImage: image).tiffRepresentation, (try? again.run()) != nil else { return nil }
+        try? pipe.fileHandleForWriting.write(contentsOf: data)
+        try? pipe.fileHandleForWriting.close()
+        return again
+    }
+
+    static func passed() -> CGImage? { NSBitmapImageRep(data: FileHandle.standardInput.readDataToEndOfFile())?.cgImage }
+
     /// The accurate way needs a model that macOS prepares for the first look, and again after a full disk made it
-    /// throw that away. This takes 5 seconds, or 60 on a busy Mac, so until then the quick way gives the answer.
-    private static func answer(_ image: CGImage, _ area: CGRect) -> Int32 {
-        guard !isQuick else { return tell(lines(of: image, in: area, .fast)) }
+    /// throw that away. A quiet Mac takes 5 seconds for it, a busy one up to 70. The quick way needs no model, but it
+    /// gets 5 to 8 words in 100 wrong, and the accurate one less than 1.
+    static func read(_ image: CGImage, _ area: CGRect) -> Int32 {
+        // While another one has the model prepared, there is nothing to wait for.
+        guard flock(open(Bundle.main.executablePath ?? "", O_RDONLY), LOCK_EX | LOCK_NB) == 0 else { return readQuickly(image, area) }
         var accurate: [Line]?
         let done = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
             accurate = lines(of: image, in: area, .accurate)
             done.signal()
         }
-        // Once prepared, the accurate way needs less than 0.4 seconds for a whole window.
-        let isReady = done.wait(timeout: .now() + 1) == .success
+        let isReady = done.wait(timeout: .now() + 6) == .success
         if isReady, accurate != nil { return tell(accurate) }
-        // In one program the quick way would wait for the accurate one to be prepared.
-        guard let me = Bundle.main.executableURL, let again = try? Process.run(me, arguments: CommandLine.arguments.dropFirst() + [quick]) else { return 1 }
-        again.waitUntilExit()
+        // In one program the quick way would wait until the accurate one is prepared.
+        guard let quick = pass(image, area, "quick") else { return 1 }
+        quick.waitUntilExit()
         // The app has its answer when this closes. The model is still wanted for the next picture.
         FileHandle.standardOutput.closeFile()
-        // One helper is enough to get it prepared.
-        if !isReady, flock(open(me.path, O_RDONLY), LOCK_EX | LOCK_NB) == 0 {
+        if !isReady {
             alarm(300)
             done.wait()
         }
-        return again.terminationStatus
+        return quick.terminationStatus
+    }
+
+    static func readQuickly(_ image: CGImage, _ area: CGRect) -> Int32 { tell(lines(of: enlarged(image, area) ?? image, in: area, .fast)) }
+
+    /// The quick way sees small letters better when there are three dots for each point.
+    private static func enlarged(_ image: CGImage, _ area: CGRect) -> CGImage? {
+        guard let page = CGContext(data: nil, width: Int(area.width * 3), height: Int(area.height * 3), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        page.interpolationQuality = .high
+        page.draw(image, in: CGRect(x: 0, y: 0, width: page.width, height: page.height))
+        return page.makeImage()
     }
 
     private static func tell(_ lines: [Line]?) -> Int32 {
@@ -53,7 +79,7 @@ enum Look {
     }
 
     /// Something to read when there is no picture yet, so that the model is prepared before the first one.
-    private static func practice() -> CGImage? {
+    static func practice() -> CGImage? {
         let page = NSImage(size: CGSize(width: 400, height: 100), flipped: false) {
             NSColor.white.setFill()
             $0.fill()
@@ -134,8 +160,13 @@ enum Look {
     }
 }
 
-let quick = "quick", isQuick = CommandLine.arguments.last == quick
-let numbers = CommandLine.arguments.dropFirst().compactMap(Double.init)
 // The app waits for the answer, so this must end even when macOS gives no picture.
 alarm(20)
-exit(await Look.run(numbers))
+let words = CommandLine.arguments.dropFirst(), numbers = words.compactMap(Double.init)
+let area = numbers.count == 4 ? CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]) : .zero
+switch words.last {
+case nil: exit(Look.practice().map { Look.read($0, .zero) } ?? 1)
+case "read": exit(Look.passed().map { Look.read($0, area) } ?? 1)
+case "quick": exit(Look.passed().map { Look.readQuickly($0, area) } ?? 1)
+default: exit(await Look.take(numbers))
+}

@@ -87,10 +87,19 @@ or in `Contents/Helpers`, which is where ours is now.
 
 ## Text in pictures
 
-A drawn box is read by Apple's text recognition in a helper that runs for that one look. The recognition takes 0.13 seconds for a
-line and 0.36 for a whole window. When macOS has not prepared its model, or threw it away because the disk was nearly full,
-the answer comes after 1.5 to 1.9 seconds, read the quick way. Before this was built in, it took 7 to 69 seconds,
-and after 20 the user was told that the picture could not be read.
+A drawn box is read by Apple's text recognition in a helper that runs for that one look. The recognition takes 0.13 seconds
+for a line and 0.36 for a whole window. When macOS has not prepared its model, or threw it away because the disk was nearly
+full, the first answer comes after at most 7 seconds and the next ones after half a second, until the model is
+ready. Before this was built in, each took 7 to 69 seconds, and after 20 the user was told that the picture could not
+be read.
+
+| Words read wrong, of 952 | Retina screen | Other screens |
+|---|---|---|
+| The accurate way | 4 | 0, but once it saw none of 68 |
+| The quick way, picture as it is | 52 | 360 |
+| The quick way, enlarged as we do it | 45 | 77 |
+
+These are seven fonts from 13 to 16 points, dark on light and light on dark.
 
 ## Where the wins come from
 

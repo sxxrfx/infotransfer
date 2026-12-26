@@ -58,12 +58,17 @@ down by a long page, and "more" still works a moment later.
 text recognition needs over 80 MB, and all of it is gone when the program ends. It ends itself after
 20 seconds if macOS never gives a picture, and the user is told that the picture could not be read.
 
-**A quick look while macOS gets ready.** Apple's accurate recognition uses a model that macOS prepares for the
+**A quick look when macOS is not ready.** Apple's accurate recognition uses a model that macOS prepares for the
 first look. That takes 5 seconds, or up to 70 on a busy Mac, so it is done during the first launch. When the
-disk is nearly full, macOS throws the prepared model away, wherever it is kept, and the next look would wait again.
-So when the accurate way is not ready after 1 second, `Sight` starts itself once more for Apple's quick way,
-which needs no model. That answer comes 1.5 to 2 seconds after the box is drawn. The accurate one goes on
-until the model is ready, one helper at a time. The quick way is not used first, because it sees less.
+disk is nearly full, macOS throws the prepared model away, wherever it is kept, and the next look has to wait again.
+Apple's quick way needs no model, but it got 5 % of the words wrong on a Retina screen and 8 % on others, against less
+than 1 %. So a box waits 6 seconds for the accurate way, which is enough on a quiet Mac, and then takes the
+quick one. While the model is still being prepared, further boxes are read the quick way at once. The picture is enlarged for
+it, because without that it got 38 % wrong on a screen without Retina.
+
+**The helper takes the picture and ends.** It hands the picture to a second run of itself, which reads it.
+macOS gives nobody else a picture while a program that took one is still running, so a helper that stayed to prepare the
+model would block the next box. The picture goes through memory and is never written to the disk.
 
 **System keys only while they mean something.** Escape and the arrows belong to InfoTransfer
 only while it reads or the key is held.
