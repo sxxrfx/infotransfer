@@ -1,4 +1,4 @@
-// The helper that looks at a part of the screen, or at one window there: Sight x y width height hidden [window]
+// The helper that looks at a part of the screen, or at one window there: Sight x y width height hidden [window] [quick]
 // `hidden` is the program whose windows are left out.
 // Without numbers it only gets ready.
 
@@ -10,15 +10,49 @@ enum Look {
     static func run(_ numbers: [Double]) async -> Int32 {
         let ready = numbers.count >= 5, area = ready ? CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]) : .zero
         guard let image = ready ? try? await picture(of: area, hiding: numbers[4], window: numbers.dropFirst(5).first) : practice() else { return 1 }
-        let request = VNRecognizeTextRequest()
-        (request.recognitionLevel, request.usesLanguageCorrection) = (.accurate, true)
-        guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return 1 }
-        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first }.compactMap { Line($0, in: area) }
-        FileHandle.standardOutput.write((try? JSONEncoder().encode(blocks(lines))) ?? Data())
+        return answer(image, area)
+    }
+
+    /// The accurate way needs a model that macOS prepares for the first look, and again after a full disk made it
+    /// throw that away. This takes 5 seconds, or 60 on a busy Mac, so until then the quick way gives the answer.
+    private static func answer(_ image: CGImage, _ area: CGRect) -> Int32 {
+        guard !isQuick else { return tell(lines(of: image, in: area, .fast)) }
+        var accurate: [Line]?
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            accurate = lines(of: image, in: area, .accurate)
+            done.signal()
+        }
+        // Once prepared, the accurate way needs less than 0.4 seconds for a whole window.
+        let isReady = done.wait(timeout: .now() + 1) == .success
+        if isReady, accurate != nil { return tell(accurate) }
+        // In one program the quick way would wait for the accurate one to be prepared.
+        guard let me = Bundle.main.executableURL, let again = try? Process.run(me, arguments: CommandLine.arguments.dropFirst() + [quick]) else { return 1 }
+        again.waitUntilExit()
+        // The app has its answer when this closes. The model is still wanted for the next picture.
+        FileHandle.standardOutput.closeFile()
+        // One helper is enough to get it prepared.
+        if !isReady, flock(open(me.path, O_RDONLY), LOCK_EX | LOCK_NB) == 0 {
+            alarm(300)
+            done.wait()
+        }
+        return again.terminationStatus
+    }
+
+    private static func tell(_ lines: [Line]?) -> Int32 {
+        guard let lines, let answer = try? JSONEncoder().encode(blocks(lines)) else { return 1 }
+        FileHandle.standardOutput.write(answer)
         return 0
     }
 
-    /// The first text that a new program looks for takes macOS five seconds, so that is done beforehand.
+    private static func lines(of image: CGImage, in area: CGRect, _ level: VNRequestTextRecognitionLevel) -> [Line]? {
+        let request = VNRecognizeTextRequest()
+        (request.recognitionLevel, request.usesLanguageCorrection) = (level, true)
+        guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return nil }
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first }.compactMap { Line($0, in: area) }
+    }
+
+    /// Something to read when there is no picture yet, so that the model is prepared before the first one.
     private static func practice() -> CGImage? {
         let page = NSImage(size: CGSize(width: 400, height: 100), flipped: false) {
             NSColor.white.setFill()
@@ -100,7 +134,8 @@ enum Look {
     }
 }
 
+let quick = "quick", isQuick = CommandLine.arguments.last == quick
 let numbers = CommandLine.arguments.dropFirst().compactMap(Double.init)
-// The app waits for a picture, so that must end even when macOS does not answer. Nobody waits for getting ready.
-alarm(numbers.isEmpty ? 300 : 20)
+// The app waits for the answer, so this must end even when macOS gives no picture.
+alarm(20)
 exit(await Look.run(numbers))

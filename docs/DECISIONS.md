@@ -56,8 +56,14 @@ down by a long page, and "more" still works a moment later.
 
 **Reading from pictures is a program of its own.** `Sight` runs for one look and ends. Apple's
 text recognition needs over 80 MB, and all of it is gone when the program ends. It ends itself after
-20 seconds if macOS never answers, and the user is told that the picture could not be read. The first look
-after an installation takes macOS 5 seconds, or more on a busy Mac, so it is done during the first launch.
+20 seconds if macOS never gives a picture, and the user is told that the picture could not be read.
+
+**A quick look while macOS gets ready.** Apple's accurate recognition uses a model that macOS prepares for the
+first look. That takes 5 seconds, or up to 70 on a busy Mac, so it is done during the first launch. When the
+disk is nearly full, macOS throws the prepared model away, wherever it is kept, and the next look would wait again.
+So when the accurate way is not ready after 1 second, `Sight` starts itself once more for Apple's quick way,
+which needs no model. That answer comes 1.5 to 2 seconds after the box is drawn. The accurate one goes on
+until the model is ready, one helper at a time. The quick way is not used first, because it sees less.
 
 **System keys only while they mean something.** Escape and the arrows belong to InfoTransfer
 only while it reads or the key is held.

@@ -437,6 +437,38 @@ fn a_picture_that_could_not_be_read_is_not_called_empty() {
 
 #[test]
 #[ignore = "needs the built app: sh app/build.sh"]
+fn the_answer_to_a_picture_does_not_wait_for_what_the_helper_does_next() {
+    let copy = Copy::start_with("next", welcomed(), Some(("MacOS/Sight", "echo '[]'; exec >&-; sleep 3; touch \"$INFOTRANSFER_HOME/ready\"")));
+    copy.run(&["key", "down", &format!("pid={}", copy.app.id())]);
+    copy.until("the hint is up", |s| s["holding"] == true);
+    copy.run(&["draw", "100", "100", "200", "100"]);
+    copy.run(&["key", "up"]);
+    let state = copy.within(2.5, "it says so", |s| !s["notice"].is_null());
+    assert_eq!(state["notice"], "There is no text in that box.");
+    let ready = copy.folder.join("ready");
+    assert!(!ready.exists());
+    copy.within(6.0, "the helper has finished", |_| ready.exists());
+}
+
+/// On a full disk macOS throws away what it prepared, and preparing it again can take a minute.
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
+fn a_picture_is_read_before_macos_is_ready_for_it() {
+    let folder = PathBuf::from("target/t/unready");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    let mut sight = Command::new("target/InfoTransfer 2.app/Contents/MacOS/Sight");
+    let mut look = sight.env("CFFIXED_USER_HOME", fs::canonicalize(&folder).unwrap()).stdout(Stdio::piped()).spawn().unwrap();
+    let seen: Value = serde_json::from_reader(look.stdout.take().unwrap()).unwrap();
+    assert_eq!(seen[0]["text"], "A warm week");
+    assert_eq!(seen[0]["words"].as_array().unwrap().len(), 3);
+    sleep(Duration::from_millis(100));
+    assert!(look.try_wait().unwrap().is_none(), "it had macOS ready before it answered");
+    look.wait().unwrap();
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
 fn words_light_up_only_in_the_text_that_is_read() {
     let copy = Copy::start("other", welcomed());
     copy.run(&["key", "tap", &format!("pid={}", copy.practise())]);

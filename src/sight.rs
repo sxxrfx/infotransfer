@@ -3,6 +3,7 @@
 
 use crate::eyes::{Found, NO_PICTURE, NO_SCREEN_PERMISSION, Still};
 use crate::mac::{self, Point, Rect};
+use std::io::BufReader;
 use std::process::{Command, Stdio};
 
 fn helper() -> Command {
@@ -11,7 +12,7 @@ fn helper() -> Command {
     helper
 }
 
-/// Lets macOS get ready for the first picture, which otherwise takes it five seconds.
+/// Lets macOS get ready for the first picture. Until then text is read the quick way, which sees less.
 pub fn prepare() {
     std::thread::spawn(|| helper().stdout(Stdio::null()).status());
 }
@@ -24,9 +25,12 @@ pub fn read(area: Rect, window: Option<i64>, app: i32, hidden: i32) -> Result<Op
     }
     let numbers = [area.x, area.y, area.width, area.height].map(|v| v.round() as i64);
     let words = numbers.into_iter().chain([hidden.into()]).chain(window).map(|n| n.to_string());
-    // It ends with a problem when macOS gives no picture, or takes too long over it.
-    let answer = helper().args(words).output().ok().filter(|o| o.status.success()).ok_or(NO_PICTURE)?;
-    let seen: Vec<Still> = serde_json::from_slice(&answer.stdout).map_err(|_| NO_PICTURE)?;
+    let mut look = helper().args(words).stdout(Stdio::piped()).spawn().map_err(|_| NO_PICTURE)?;
+    // It says nothing when macOS gives no picture, or takes too long over it.
+    let seen = look.stdout.take().and_then(|said| serde_json::from_reader(BufReader::new(said)).ok());
+    // After its answer it may still get macOS ready for the next picture.
+    std::thread::spawn(move || look.wait());
+    let seen: Vec<Still> = seen.ok_or(NO_PICTURE)?;
     Ok(Found::still(seen, app))
 }
 

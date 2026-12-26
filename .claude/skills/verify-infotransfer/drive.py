@@ -13,7 +13,7 @@
 Everything is kept in target/proof/<feature>: log.txt has every step with its answer, and the pictures lie beside it.
 """
 
-import ctypes, fcntl, json, os, plistlib, re, shutil, signal, subprocess, sys, time
+import ctypes, fcntl, json, os, plistlib, re, shutil, signal, socket, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -74,7 +74,16 @@ class Copy:
         self.it("key", "up")
 
     def state(self):
-        return self.it("state", ok=None, quiet=True)
+        """What `it state` prints, without starting a program each time. On a busy Mac that takes longer than a word."""
+        with tempfile.TemporaryDirectory() as short, socket.socket(socket.AF_UNIX) as line:
+            home = Path(short) / "home"
+            home.symlink_to(self.home)
+            try:
+                line.connect(str(home / "control.sock"))
+                line.sendall(b'{"do":"state"}\n')
+                return json.loads(line.makefile().read())
+            except (OSError, ValueError):
+                return self.it("state", ok=None, quiet=True)
 
     def until(self, what, is_so, seconds=8):
         start = time.monotonic()
@@ -277,6 +286,8 @@ def words_light_up(copy):
 
 def reading_bar(copy):
     copy.open()
+    # cua-driver takes seconds to start on a busy Mac, and the bar does not stay that long.
+    copy.cua("list_windows", pid=copy.core.pid)
     copy.it("read", SECOND)
     state = copy.until("the bar is up", lambda s: s["bar_text"] and s["word"])
     copy.picture("bar", "bar")
@@ -491,6 +502,17 @@ def draw_a_box(copy):
     time.sleep(3)
     copy.proves("box-late", copy.state()["text"] == SECOND, "a picture that is ready late does not interrupt a newer reading")
     copy.proves("area-command", copy.it("read-area", x + 110, y + 180, 860, 60)["text"] == FIRST, "read-area does the same from the command line")
+    # For programs with a new home folder, macOS has not prepared text recognition yet.
+    new = copy.folder / "new"
+    new.mkdir()
+    first = Copy(f"{copy.folder.name}/first", CFFIXED_USER_HOME=str(new)).open()
+    try:
+        start = time.monotonic()
+        text = first.it("read-area", x + 110, y + 180, 860, 60)["text"]
+        took, whole = time.monotonic() - start, len([f for f in new.rglob("*.e5") if ".tmp." not in str(f)])
+    finally:
+        first.close()
+    copy.proves("box-unprepared", text == FIRST and whole < 3, f"while macOS is still preparing text recognition, the box is read after {took:.1f} s")
 
 
 def passwords(copy):
