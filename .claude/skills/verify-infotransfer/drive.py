@@ -683,6 +683,10 @@ def first_launch(copy):
     state = copy.until("the practice sentence is read", lambda s: s["status"] == "reading" and s["marked"])
     copy.picture("welcome-3", "welcome", "dark")
     copy.proves("welcome-practice", state["text"] == FIRST, "one tap reads the sentence to practise with, and marks its words")
+    told = copy.until("the result of the practice", lambda s: s["practised"], 20)["practised"]
+    time.sleep(2)
+    copy.picture("welcome-result", "welcome")
+    copy.proves("welcome-result", told["first_sound_ms"] > 0 and [word["text"] for word in told["words"]] == [word.strip(",.") for word in FIRST.split()], "after the practice its tile shows the wait for the first sound and how long each word was")
     copy.click("Done")
     copy.until("the window is closed", lambda s: s["window"] is None and s["settings"]["welcomed"])
     copy.it("quit")
