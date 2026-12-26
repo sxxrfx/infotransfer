@@ -44,7 +44,7 @@ it drive on        # lets cua-driver press the buttons, with InfoTransfer's perm
 
 ```sh
 cargo test --lib                    # text, pronunciation, voice, reading: seconds
-cargo test --test app -- --ignored  # the built app: both programs, the key, crashes, opening it twice
+cargo test --test app -- --ignored --test-threads 2  # the built app: both programs, the key, crashes, opening it twice
 python3 .claude/skills/verify-infotransfer/drive.py prove       # every feature, with pictures in target/proof
 sh .claude/skills/verify-order-of-events/check.sh               # Escape always silences it, in every order of events
 ```

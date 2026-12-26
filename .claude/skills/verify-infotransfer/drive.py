@@ -706,13 +706,13 @@ def open_again(copy):
     copy.picture("again", "settings")
     copy.proves("again-settings", state["pid"] == copy.core.pid, "opening it again opens the settings of the copy that runs")
     copy.it("quit")
-    more = [subprocess.Popen([CORE], cwd=copy.folder, env=copy.env) for _ in range(4)]
+    more = [subprocess.Popen([CORE], cwd=copy.folder, env=copy.env) for _ in range(3)]
     copy.core.wait(3)
-    copy.log("$ quit, and open the app four times at once")
+    copy.log("$ quit, and open the app three times at once")
     copy.until("one of them answers", lambda s: s["ok"])
     time.sleep(3)
     alive = [p for p in more if p.poll() is None]
-    copy.proves("again-at-once", len(alive) == 1 and copy.state()["pid"] == alive[0].pid, "of four copies opened at once, while the old one was still closing, one runs")
+    copy.proves("again-at-once", len(alive) == 1 and copy.state()["pid"] == alive[0].pid, "of three copies opened at once, while the old one was still closing, one runs")
     copy.core = alive[0]
 
 
@@ -962,10 +962,12 @@ def prove(names):
     if locked():
         print("The screen is locked, and macOS then shows no app's text or controls. Wait until the user is back.")
         return 2
-    with ThreadPoolExecutor(4) as pool:
-        results = list(pool.map(drive, [j for j in chosen if j is not waiting]))
-    # macOS tells every program when another one asks for a permission or opens a sound output. This one measures quiet.
-    results += [drive(j) for j in chosen if j is waiting]
+    # At most three copies at a time, so that the Mac stays free for its user. One feature opens three itself. The other
+    # measures quiet, and macOS tells every program when another one asks for a permission.
+    alone = open_again, waiting
+    with ThreadPoolExecutor(3) as pool:
+        results = list(pool.map(drive, [j for j in chosen if j not in alone]))
+    results += [drive(j) for j in chosen if j in alone]
     if locked():
         print("The screen was locked meanwhile, so what failed may be fine. Run it again.")
     commit, made = build()

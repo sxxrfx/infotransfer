@@ -1,5 +1,5 @@
 //! Drives the built app the way a user would, unseen and silent:
-//! `sh app/build.sh && cargo test --test app -- --ignored`
+//! `sh app/build.sh && cargo test --test app -- --ignored --test-threads 2`
 
 use serde_json::{Value, json};
 use std::fs;

@@ -16,6 +16,10 @@ better by listening.
 
 It needs a Mac with Apple silicon and macOS 14 or later. It reads English.
 
+This is the second version, written anew. There is no download of it yet, so build it as below. The app under
+[Releases](https://github.com/sxxrfx/infotransfer/releases) and on the [website](https://sxxrfx.github.io/infotransfer/)
+is still the first one; its code is at the tag [`v0.1.0`](https://github.com/sxxrfx/infotransfer/tree/v0.1.0).
+
 ## Build
 
 You need Rust and Apple's Command Line Tools.
