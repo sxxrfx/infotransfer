@@ -460,6 +460,7 @@ pub fn finish(answer: Result<Value, String>) -> Value {
 /// `read "Hello"`, `set speed=1.5`: words from a terminal as a command.
 pub fn parse(words: &[String]) -> Result<Value, String> {
     let (name, rest) = words.split_first().ok_or("which command? try help")?;
+    let name = if matches!(name.as_str(), "--help" | "-h") { "help" } else { name };
     let (_, takes, _) = COMMANDS.iter().find(|c| c.0 == name).ok_or_else(|| format!("there is no command called {name}; try help"))?;
     let value = |text: &str| serde_json::from_str(text).ok().filter(|v: &Value| !v.is_object()).unwrap_or_else(|| json!(text));
     let mut out = Map::from_iter([("do".to_string(), json!(name))]);

@@ -68,6 +68,7 @@ On 26 December, in the order they were found:
   were taken without the frame of the window; now they are taken with it.
 - Scrolling any window while a picture was being read cost the picture its marks. The last run of the driver showed it, most likely because
   someone used the Mac meanwhile. Now only the window with the picture counts.
+- `--help` in a terminal opened the app. Now any word after the program's name is a command, and `--help` and `-h` mean `help`.
 
 ## What the last fixes could have broken
 
@@ -86,5 +87,6 @@ On 26 December, in the order they were found:
 | The new look | layout, names and keys of all controls stay; colours and sizes changed | every feature driven again, and all windows looked at in four sizes, dark and light, with very long names |
 | Entrances in the first launch | the real text and numbers are there from the first frame, for VoiceOver and commands | `first-launch`, and reading timed with and without motion |
 | The window with the picture is known from the moment the box is drawn | before, any window counted; now fewer scrolls take the marks away, and those over the picture still do | `a_picture_that_was_scrolled_meanwhile_is_read_without_marks`, and the question put for places in and beside the picture's window on two displays |
+| A word with a dash is a command | macOS gives an app that it opens no words at all, seen with a small app that writes them down; `--login` is still asked first | `a_word_with_a_dash_never_opens_the_app`, and `cli-help` |
 | The toolbar in the first launch | it is empty, and only that window has it | the buttons pressed again on the new build |
 | A window program that hangs is replaced | the voice never waits for it | `a_hanging_window_program_holds_nothing_up` |

@@ -720,7 +720,8 @@ def command_line(copy):
     folder = copy.folder
     copy.proves("cli-closed", "not open" in copy.it("state", ok=False)["error"], "while the app is closed it says so")
     commands = copy.it("help")["commands"]
-    copy.proves("cli-help", len(commands) >= 25, f"help lists {len(commands)} commands, also while the app is closed")
+    dashed = subprocess.run([CORE, "--help"], cwd=folder, env=copy.env, capture_output=True, timeout=5).stdout
+    copy.proves("cli-help", len(commands) >= 25 and json.loads(dashed)["commands"] == commands, f"help and --help list {len(commands)} commands, also while the app is closed")
     copy.open()
     copy.proves("cli-wrong", "raed" in copy.it("raed", "Hello", ok=False)["error"], "a wrong command is named in the answer")
     copy.it("read", "-", stdin=FIRST)

@@ -605,6 +605,27 @@ fn a_text_that_is_too_long_is_called_too_long() {
 
 #[test]
 #[ignore = "needs the built app: sh app/build.sh"]
+fn a_word_with_a_dash_never_opens_the_app() {
+    let folder = PathBuf::from("target/t/dash");
+    let _ = fs::remove_dir_all(&folder);
+    for (word, is_known) in [("--help", true), ("-h", true), ("--version", false), ("-x", false)] {
+        let mut asked = Copy::command(Path::new(APP), &folder).arg(word).stdout(Stdio::piped()).spawn().unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while asked.try_wait().unwrap().is_none() {
+            if Instant::now() > end {
+                let _ = asked.kill();
+                panic!("{word} opened the app");
+            }
+            sleep(Duration::from_millis(10));
+        }
+        let answer: Value = serde_json::from_slice(&asked.wait_with_output().unwrap().stdout).unwrap();
+        assert_eq!((answer["ok"] == true, answer["commands"].is_array()), (is_known, is_known), "{word}: {answer}");
+    }
+    assert!(!folder.exists());
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
 fn a_permission_that_macos_denies_for_a_moment_comes_back() {
     let folder = PathBuf::from("target/t/denied");
     let _ = fs::remove_dir_all(&folder);
