@@ -524,6 +524,26 @@ fn words_light_up_only_in_the_text_that_is_read() {
 
 #[test]
 #[ignore = "needs the built app: sh app/build.sh"]
+fn the_practice_ends_with_its_words_and_their_length() {
+    let copy = Copy::start("practised", json!({ "speed": 2.0 }));
+    copy.run(&["key", "tap", &format!("pid={}", copy.practise())]);
+    let during = copy.until("the practice sentence is read", |s| s["status"] == "reading");
+    assert!(during["practised"].is_null(), "{during:#}");
+    let after = copy.within(9.0, "it is over", |s| s["practised"].is_object());
+    assert_eq!(after["status"], "idle");
+    let words = after["practised"]["words"].as_array().unwrap();
+    let text: Vec<_> = words.iter().map(|w| w["text"].as_str().unwrap()).collect();
+    assert!(text.join(" ").starts_with("The first warm week of spring brings"), "{text:?}");
+    assert!(words.iter().all(|w| (0.01..2.0).contains(&w["seconds"].as_f64().unwrap())), "{words:?}");
+    assert_eq!(after["practised"]["first_sound_ms"], after["first_sound_ms"]);
+
+    copy.run(&["read", LONG]);
+    let later = copy.until("another text is read", |s| s["text"] == LONG && s["status"] == "reading");
+    assert_eq!(later["practised"], after["practised"], "the window still shows how the practice went");
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
 fn a_hanging_window_program_is_replaced_when_a_window_is_wanted() {
     let copy = Copy::start("replace", welcomed());
     let old = copy.read_long()["window_pid"].clone();

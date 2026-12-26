@@ -43,7 +43,7 @@ extension String {
 }
 
 /// Text that is only read, by eye or by VoiceOver.
-func label(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight = .regular, _ color: NSColor = Sakura.ink) -> NSTextField {
+func label(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight = .regular, _ color: NSColor = Paint.ink) -> NSTextField {
     let field = NSTextField(wrappingLabelWithString: text)
     field.font = .systemFont(ofSize: size, weight: weight)
     field.textColor = color
@@ -119,7 +119,7 @@ class Press: Flipped {
 final class Button: Press {
     enum Style { case go, plain, second, link }
     private let style: Style
-    override var round: CGFloat { style == .go ? 11 : 9 }
+    override var round: CGFloat { 10 }
 
     init(_ name: String, _ style: Style, act: @escaping () -> Void) {
         self.style = style
@@ -129,17 +129,16 @@ final class Button: Press {
     required init?(coder: NSCoder) { nil }
 
     private var weight: NSFont.Weight { style == .plain ? .regular : .semibold }
-    private var size: CGFloat { style == .go ? 16 : 15 }
-    var room: CGFloat { name.width(size, weight) + (style == .go ? 52 : style == .link ? 0 : 32) }
+    var room: CGFloat { name.width(15, weight) + (style == .go ? 52 : style == .link ? 0 : 32) }
 
     override func draw(_ dirty: NSRect) {
         switch style {
-        case .go: bounds.fill(Sakura.go.withAlphaComponent(held ? 0.8 : 1), round: round)
-        case .second: bounds.fill(hovered ? Sakura.pick : Sakura.control, round: round)
-        case .plain: if hovered { bounds.fill(Sakura.control, round: round) }
+        case .go: bounds.fill(Paint.accent.withAlphaComponent(held ? 0.8 : 1), round: round)
+        case .second: bounds.fill(hovered ? Paint.line : Paint.control, round: round)
+        case .plain: if hovered { bounds.fill(Paint.control, round: round) }
         case .link: break
         }
-        name.draw(in: bounds, size, weight, style == .go ? Sakura.goInk : style == .link ? Sakura.pink : Sakura.ink, style == .link ? .left : .middle)
+        name.draw(in: bounds, 15, weight, style == .go ? Paint.accentInk : style == .link ? Paint.accent : Paint.ink, style == .link ? .left : .middle)
     }
 }
 
@@ -148,7 +147,7 @@ final class Choice: Press {
     enum Look { case segment, chip }
     private let look: Look
     private let isOn: () -> Bool
-    override var round: CGFloat { look == .chip ? 12 : 7 }
+    override var round: CGFloat { look == .chip ? 14 : 8 }
 
     init(_ name: String, _ look: Look, isOn: @escaping () -> Bool, act: @escaping () -> Void) {
         (self.look, self.isOn) = (look, isOn)
@@ -160,13 +159,8 @@ final class Choice: Press {
 
     override func draw(_ dirty: NSRect) {
         let on = isOn()
-        if look == .chip {
-            if on || hovered { bounds.fill(on ? Sakura.pink : Sakura.control, round: round) }
-            name.draw(in: bounds, 16, on ? .semibold : .regular, on ? Sakura.goInk : Sakura.ink, .middle)
-        } else {
-            if on { bounds.fill(Sakura.pick, round: round); bounds.outline(Sakura.pink, round: round, thick: 1.5) }
-            name.draw(in: bounds, 14, .regular, Sakura.ink, .middle)
-        }
+        if on || hovered { bounds.fill(on ? Paint.accent : look == .chip ? Paint.control : Paint.line, round: round) }
+        name.draw(in: bounds, 15, on ? .semibold : .regular, on ? Paint.accentInk : Paint.ink, .middle)
     }
 }
 
@@ -175,7 +169,7 @@ final class Segments: Flipped {
         super.init(frame: .zero)
         var x: CGFloat = 3
         for choice in choices {
-            let wide = choice.name.width(14) + 26
+            let wide = choice.name.width(15, .semibold) + 24
             put(choice, x, 3, wide, 28)
             x += wide
         }
@@ -183,7 +177,7 @@ final class Segments: Flipped {
     }
 
     required init?(coder: NSCoder) { nil }
-    override func draw(_ dirty: NSRect) { bounds.fill(Sakura.control, round: 9) }
+    override func draw(_ dirty: NSRect) { bounds.fill(Paint.control, round: 11) }
 }
 
 final class Round: Press {
@@ -200,7 +194,7 @@ final class Round: Press {
     required init?(coder: NSCoder) { nil }
 
     override func draw(_ dirty: NSRect) {
-        if hovered { bounds.fill(held ? Sakura.pick : Sakura.control, round: round) }
+        if hovered { bounds.fill(held ? Paint.line : Paint.control, round: round) }
         let (x, y) = (bounds.midX, bounds.midY)
         switch sign {
         case .play:
@@ -208,11 +202,11 @@ final class Round: Press {
             path.move(to: CGPoint(x: x - 4, y: y - 6.5))
             path.line(to: CGPoint(x: x - 4, y: y + 6.5))
             path.line(to: CGPoint(x: x + 7, y: y))
-            Sakura.ink.setFill()
+            Paint.ink.setFill()
             path.fill()
-        case .pause: for left in [x - 5.2, x + 1.6] { CGRect(x: left, y: y - 6, width: 3.6, height: 12).fill(Sakura.ink, round: 1) }
-        case .plus: CGRect(x: x - 1, y: y - 6, width: 2, height: 12).fill(Sakura.ink, round: 1); fallthrough
-        case .minus: CGRect(x: x - 6, y: y - 1, width: 12, height: 2).fill(Sakura.ink, round: 1)
+        case .pause: for left in [x - 5.2, x + 1.6] { CGRect(x: left, y: y - 6, width: 3.6, height: 12).fill(Paint.ink, round: 1) }
+        case .plus: CGRect(x: x - 1, y: y - 6, width: 2, height: 12).fill(Paint.ink, round: 1); fallthrough
+        case .minus: CGRect(x: x - 6, y: y - 1, width: 12, height: 2).fill(Paint.ink, round: 1)
         }
     }
 }
@@ -225,8 +219,11 @@ final class Sentence: Flipped {
         case word(String, part: String, name: String)
     }
 
+    /// How far apart the lines are, for the underlines and the ground of the open word.
+    private static let line: CGFloat = 1.36
+
     private final class Word: Press {
-        override var round: CGFloat { 4 }
+        override var round: CGFloat { 6 }
         override func draw(_ dirty: NSRect) {}
     }
 
@@ -246,24 +243,36 @@ final class Sentence: Flipped {
 
     required init?(coder: NSCoder) { nil }
 
-    /// Shows other words; the one that is open has a coloured ground.
+    /// The largest size at which the pieces fit.
+    static func largest(_ pieces: [Piece], in room: CGSize, _ most: CGFloat) -> CGFloat {
+        stride(from: most, to: 20, by: -1).first {
+            let view = Sentence($0, width: room.width) { _ in }
+            view.show(pieces, open: "")
+            return view.frame.height <= room.height
+        } ?? 20
+    }
+
+    /// Shows other words; the one that is open lies on the accent.
     func show(_ new: [Piece], open now: String) {
         guard new != pieces || now != self.now else { return }
         (pieces, self.now) = (new, now)
         let style = NSMutableParagraphStyle()
-        style.minimumLineHeight = size * 1.75
-        style.maximumLineHeight = size * 1.75
-        let plain = NSFont.systemFont(ofSize: size, weight: .medium), font = plain.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? plain
+        (style.minimumLineHeight, style.maximumLineHeight) = (size * Self.line, size * Self.line)
         let text = NSMutableAttributedString()
-        var old = words
+        func add(_ part: String, _ color: NSColor) {
+            text.append(NSAttributedString(string: part, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .semibold), .kern: size * -0.026, .paragraphStyle: style, .foregroundColor: color]))
+        }
+        var old = words, wide: [Int] = []
         words = []
         for piece in new {
             switch piece {
-            case .plain(let part): text.append(NSAttributedString(string: part, attributes: [.font: font, .paragraphStyle: style, .foregroundColor: Sakura.ink]))
+            case .plain(let part): add(part, Paint.soft)
             case .word(let part, let setting, let name):
                 let start = text.length
+                // Room for the ground of the open word, before it and before a comma.
+                for at in [start - 1, start + part.utf16.count - 1] where at >= 0 { wide.append(at) }
                 // A word that can be pressed stays on one line.
-                text.append(NSAttributedString(string: part.replacingOccurrences(of: " ", with: "\u{a0}"), attributes: [.font: font, .paragraphStyle: style, .foregroundColor: Sakura.pink]))
+                add(part.replacingOccurrences(of: " ", with: "\u{a0}"), setting == now ? Paint.accentInk : Paint.accent)
                 let view = old.first { $0.part == setting }?.view ?? Word(name) { [weak self] in self?.open(setting) }
                 view.setAccessibilityLabel("\(name): \(part)")
                 words.append((NSRange(location: start, length: text.length - start), setting, view))
@@ -271,13 +280,14 @@ final class Sentence: Flipped {
             }
         }
         old.forEach { $0.view.removeFromSuperview() }
+        for at in wide { text.addAttribute(.kern, value: size * 0.05, range: NSRange(location: at, length: 1)) }
         store.setAttributedString(text)
         setAccessibilityLabel(text.string)
         layout.ensureLayout(for: room)
         frame.size.height = ceil(layout.usedRect(for: room).height)
         for word in words {
             let box = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: word.range, actualCharacterRange: nil), in: room)
-            word.view.frame = CGRect(x: box.minX - 3, y: box.maxY - size * 1.38, width: box.width + 6, height: size * 1.5)
+            word.view.frame = CGRect(x: box.minX - size * 0.11, y: box.maxY - size * 1.1, width: box.width + size * 0.13, height: size * 1.22)
             if word.view.superview == nil { addSubview(word.view) }
         }
         needsDisplay = true
@@ -286,8 +296,8 @@ final class Sentence: Flipped {
     override func draw(_ dirty: NSRect) {
         for word in words {
             let box = word.view.frame
-            if word.part == now { box.fill(Sakura.pick, round: 4) }
-            CGRect(x: box.minX + 2, y: box.maxY - 2.5, width: box.width - 4, height: 2.5).fill(Sakura.pink, round: 1)
+            if word.part == now { box.fill(Paint.accent, round: size * 0.2); continue }
+            CGRect(x: box.minX + size * 0.11, y: box.maxY - 2.5, width: box.width - size * 0.16, height: 2.5).fill(Paint.accent, round: 1)
         }
         layout.drawGlyphs(forGlyphRange: layout.glyphRange(for: room), at: .zero)
     }
@@ -308,8 +318,8 @@ final class Switch: Press {
 
     override func draw(_ dirty: NSRect) {
         let on = isOn()
-        bounds.fill(on ? Sakura.pink : Sakura.edge, round: round)
-        CGRect(x: on ? 19 : 3, y: 2.5, width: 20, height: 20).fill(on ? Sakura.goInk : .white, round: 10)
+        bounds.fill(on ? Paint.accent : Paint.edge, round: round)
+        CGRect(x: on ? 19 : 3, y: 2.5, width: 20, height: 20).fill(on ? Paint.accentInk : .white, round: 10)
     }
 }
 
@@ -363,15 +373,15 @@ final class Slider: Press {
 
     override func draw(_ dirty: NSRect) {
         let title = CGRect(x: 16, y: 10, width: bounds.width - 32, height: 22)
-        name.draw(in: title, 15, .regular, Sakura.ink)
-        show(value()).draw(in: title, 15, .regular, Sakura.soft, .right)
+        name.draw(in: title, 15, .regular, Paint.ink)
+        show(value()).draw(in: title, 15, .regular, Paint.soft, .right)
         let track = CGRect(x: 16, y: 45, width: bounds.width - 32, height: 5)
         let x = 25 + (value() - range.lowerBound) / (range.upperBound - range.lowerBound) * (bounds.width - 50)
-        track.fill(Sakura.line, round: 2.5)
-        CGRect(x: 16, y: 45, width: x - 16, height: 5).fill(Sakura.pink, round: 2.5)
+        track.fill(Paint.line, round: 2.5)
+        CGRect(x: 16, y: 45, width: x - 16, height: 5).fill(Paint.accent, round: 2.5)
         let knob = CGRect(x: x - 9, y: 38.5, width: 18, height: 18)
-        knob.fill(held ? Sakura.pick : Sakura.back, round: 9)
-        knob.outline(Sakura.pink, round: 9, thick: 2)
+        knob.fill(held ? Paint.control : Paint.card, round: 9)
+        knob.outline(Paint.accent, round: 9, thick: 2.5)
     }
 }
 
@@ -388,9 +398,11 @@ final class Field: NSTextField, NSTextFieldDelegate {
         stringValue = text
         placeholderString = name
         font = .systemFont(ofSize: 15)
-        textColor = Sakura.ink
+        textColor = Paint.ink
         (isBordered, drawsBackground, focusRingType, delegate) = (false, false, .exterior, self)
         cell?.isScrollable = true
+        cell?.lineBreakMode = .byTruncatingTail
+        toolTip = text.isEmpty ? nil : text
         setAccessibilityLabel(name)
     }
 
@@ -425,7 +437,7 @@ final class Panel: Flipped {
 
     func row(_ text: String, _ control: NSView? = nil, _ size: CGSize = .zero, soft: Bool = false) {
         let y = begin(50)
-        put(label(text, 15, .regular, soft ? Sakura.soft : Sakura.ink), 14, y + 15, frame.width - size.width - 44, 20)
+        put(label(text, 15, .regular, soft ? Paint.soft : Paint.ink), 14, y + 15, frame.width - size.width - 44, 20)
         if let control { put(control, frame.width - size.width - 16, y + (50 - size.height) / 2, size.width, size.height) }
     }
 
@@ -448,9 +460,8 @@ final class Panel: Flipped {
     }
 
     override func draw(_ dirty: NSRect) {
-        bounds.fill(Sakura.card, round: 12)
-        bounds.outline(Sakura.line, round: 12)
-        fields.forEach { $0.fill(Sakura.control, round: 7) }
-        lines.forEach { CGRect(x: 1, y: $0, width: bounds.width - 2, height: 1).fill(Sakura.line) }
+        bounds.fill(Paint.card, round: 20)
+        fields.forEach { $0.fill(Paint.control, round: 8) }
+        lines.forEach { CGRect(x: 16, y: $0, width: bounds.width - 32, height: 1).fill(Paint.line) }
     }
 }

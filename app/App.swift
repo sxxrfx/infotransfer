@@ -6,6 +6,10 @@ final class App: NSObject, NSApplicationDelegate {
     static let shared = App()
     /// For tests: everything works, but nothing is shown.
     static let unseen = ProcessInfo.processInfo.environment["INFOTRANSFER_UNSEEN"] == "1"
+    /// For tests: nothing moves, as with Reduce Motion.
+    static let still = ProcessInfo.processInfo.environment["INFOTRANSFER_STILL"] == "1"
+    /// For tests: a screen of another size.
+    static let screen = ProcessInfo.processInfo.environment["INFOTRANSFER_SCREEN"].map { NSSizeFromString($0) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let pause: (Notification) -> Void = { _ in Core.run("pause") }
@@ -27,7 +31,7 @@ final class App: NSObject, NSApplicationDelegate {
     private static var item: NSStatusItem?
     private static var drawn = ""
 
-    /// Five bars in the menu bar, pink while there is sound.
+    /// Five bars in the menu bar, coloured while there is sound.
     static func icon() {
         let state = Core.state, live = state.status == "reading"
         guard state.busy || state.settings.menuBar else {
@@ -44,7 +48,7 @@ final class App: NSObject, NSApplicationDelegate {
         drawn = "\(live)"
         let image = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { _ in
             for (i, height) in ([5, 11, 16, 9, 4] as [CGFloat]).enumerated() {
-                CGRect(x: 1.5 + CGFloat(i) * 3.3, y: 9 - height / 2, width: 2, height: height).fill(live ? Sakura.pink : .black, round: 1)
+                CGRect(x: 1.5 + CGFloat(i) * 3.3, y: 9 - height / 2, width: 2, height: height).fill(live ? Paint.accent : .black, round: 1)
             }
             return true
         }
@@ -96,7 +100,7 @@ final class App: NSObject, NSApplicationDelegate {
         case "close": windows.close()
         case "state":
             return ["window": windows.name ?? NSNull(), "step": windows.step + 1, "controls": windows.window?.contentView?.controls ?? [],
-                    "bar": bar.controls, "bar_text": bar.text ?? NSNull(), "marked": Marks.shared.isShowing, "menu_bar": item != nil, "window_memory_mb": memory]
+                    "bar": bar.controls, "bar_text": bar.text ?? NSNull(), "marked": Marks.shared.isShowing, "menu_bar": item != nil, "practised": windows.practised.map(told) ?? NSNull(), "window_memory_mb": memory]
         case "press":
             let name = text("name") ?? ""
             guard let view = windows.window?.contentView?.find(name) ?? bar.find(name) else { return ["error": "there is nothing called \(name) to press"] }
@@ -120,6 +124,10 @@ final class App: NSObject, NSApplicationDelegate {
         return [:]
     }
 
+    private static func told(_ practised: Core.Practised) -> [String: Any] {
+        ["first_sound_ms": practised.firstSoundMs, "words": practised.words.map { ["text": $0.text, "seconds": $0.seconds] }]
+    }
+
     private static var memory: Double {
         var usage = task_vm_info_data_t(), count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         withUnsafeMutablePointer(to: &usage) { pointer in
@@ -138,7 +146,7 @@ final class App: NSObject, NSApplicationDelegate {
         view.effectiveAppearance.performAsCurrentDrawingAppearance {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: image)
-            if view !== bar { Sakura.back.setFill(); view.bounds.fill() }
+            if view !== bar { Paint.back.setFill(); view.bounds.fill() }
             NSGraphicsContext.restoreGraphicsState()
         }
         view.cacheDisplay(in: view.bounds, to: image)

@@ -33,7 +33,6 @@ final class Bar: Flipped {
     static let shared = Bar(frame: .zero)
     private lazy var panel: Floating = {
         let panel = Floating(self)
-        panel.hasShadow = true
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
         return panel
     }()
@@ -69,7 +68,7 @@ final class Bar: Flipped {
         var rows: [Row] = []
         if let notice = new.notice {
             var row = Row(height: 46, gap: 14, pad: 14)
-            row.add(label(notice, 18), notice.width(18) + 6, 24)
+            row.add(label(notice, 15, .semibold), notice.width(15, .semibold) + 6, 20)
             if let missing = new.missing {
                 let button = Button("Open the list", .second) { Core.run("allow", ["what": missing]) }
                 row.add(button, button.room, 34)
@@ -81,7 +80,7 @@ final class Bar: Flipped {
         } else if new.isLooking {
             var row = Row(height: 46, gap: 10, pad: 14)
             row.add(Spinner(frame: .zero), 16, 16)
-            row.add(label("Looking at the picture", 18), "Looking at the picture".width(18) + 6, 24)
+            row.add(label("Looking at the picture", 15, .semibold), "Looking at the picture".width(15, .semibold) + 6, 20)
             rows = [row]
         } else {
             if new.hasLine {
@@ -109,14 +108,13 @@ final class Bar: Flipped {
         panel.ignoresMouseEvents = App.unseen || !everything.contains { $0 is Press }
         redraw()
         panel.orderFrontRegardless()
-        panel.invalidateShadow()
     }
 
     private func controls(_ look: Look) -> Row {
         var row = Row(height: 40, gap: 2)
         for size in look.sizes where size == look.size || !look.isSmall {
             let chip = Choice(size.capitalized, .chip, isOn: { size == look.size }) { Core.run("size", ["name": size]) }
-            row.add(chip, size.capitalized.width(16, .semibold) + 26, 38)
+            row.add(chip, size.capitalized.width(15, .semibold) + 26, 36)
         }
         if look.size == "word", Windows.shared.practice == nil {
             let fix = Button("Say it differently", .link) { Windows.shared.teach(Core.state.oneWord ?? self.words.line.first ?? "") }
@@ -131,7 +129,7 @@ final class Bar: Flipped {
         }
         if !look.isSmall {
             row.add(Round("Slower", .minus) { Core.run("slower") }, 38, 38)
-            let speed = label(speedText(look.speed), 16)
+            let speed = label(speedText(look.speed), 15, .semibold)
             speed.alignment = .center
             row.add(speed, 54, 19)
             row.add(Round("Faster", .plus) { Core.run("faster") }, 38, 38)
@@ -142,15 +140,15 @@ final class Bar: Flipped {
     private func help(_ live: Bool) -> Row {
         var row = Row(height: 30, gap: 6, pad: 12)
         for (key, what) in [("← →", "Less or more"), ("↑ ↓", "Speed"), ("Drag", "Read what is in the box")].suffix(live ? 3 : 1) {
-            row.add(label(key, 14, .semibold), key.width(14, .semibold) + 6, 18)
-            row.add(label(what, 14, .regular, Sakura.soft), what.width(14) + 14, 18)
+            row.add(label(key, 13, .semibold), key.width(13, .semibold) + 6, 17)
+            row.add(label(what, 13, .regular, Paint.soft), what.width(13) + 14, 17)
         }
         return row
     }
 
     override func draw(_ dirty: NSRect) {
-        bounds.fill(Sakura.back, round: 18)
-        bounds.outline(Sakura.edge, round: 18)
+        bounds.fill(Paint.card, round: 20)
+        bounds.outline(Paint.rim, round: 20)
     }
 
     private struct Row {
@@ -180,31 +178,37 @@ final class Bar: Flipped {
         var line: [String] = [], now = 0
 
         override func draw(_ dirty: NSRect) {
-            let space: CGFloat = 8, widths = line.map { $0.width(19) }
-            var x = max(8, (bounds.width - widths.reduce(0, +) - space * CGFloat(max(0, line.count - 1))) / 2)
-            for (i, (text, wide)) in zip(line, widths).enumerated() {
+            let space: CGFloat = 10
+            func widths(_ size: CGFloat) -> [CGFloat] { line.map { $0.width(size, .semibold) } }
+            func whole(_ size: CGFloat) -> CGFloat { widths(size).reduce(space * CGFloat(max(0, line.count - 1)), +) }
+            let size = stride(from: 21, to: 13, by: -1).first { whole($0) <= bounds.width - 24 } ?? 13
+            var x = max(12, (bounds.width - whole(size)) / 2)
+            for (i, (text, wide)) in zip(line, widths(size)).enumerated() {
                 let box = CGRect(x: x, y: 0, width: wide, height: bounds.height)
-                if i == now { box.insetBy(dx: -5, dy: 9).fill(Sakura.glow, round: 5) }
-                text.draw(in: box, 19, .regular, i < now ? Sakura.soft : Sakura.ink)
+                if i == now { box.insetBy(dx: -5, dy: 8).fill(Paint.accent, round: 7) }
+                text.draw(in: box, size, .semibold, i == now ? Paint.accentInk : i < now ? Paint.soft : Paint.ink)
                 x += wide + space
             }
         }
     }
 
     private final class Rule: Flipped {
-        override func draw(_ dirty: NSRect) { CGRect(x: 6, y: 0, width: 1, height: bounds.height).fill(Sakura.line) }
+        override func draw(_ dirty: NSRect) { CGRect(x: 6, y: 0, width: 1, height: bounds.height).fill(Paint.line) }
     }
 
     private final class Spinner: Flipped {
-        override func viewDidMoveToWindow() {
+        override func viewDidMoveToWindow() { spin() }
+        override func viewDidChangeEffectiveAppearance() { spin() }
+
+        private func spin() {
             wantsLayer = true
             let ring = CAShapeLayer()
             ring.frame = CGRect(x: 0, y: 0, width: 16, height: 16)
             ring.path = CGPath(ellipseIn: ring.bounds.insetBy(dx: 1.5, dy: 1.5), transform: nil)
             (ring.fillColor, ring.lineWidth, ring.strokeEnd) = (nil, 2.5, 0.7)
-            effectiveAppearance.performAsCurrentDrawingAppearance { ring.strokeColor = Sakura.pink.cgColor }
+            effectiveAppearance.performAsCurrentDrawingAppearance { ring.strokeColor = Paint.accent.cgColor }
             layer?.sublayers = [ring]
-            guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+            guard window != nil, !Motion.isOff else { return }
             let turn = CABasicAnimation(keyPath: "transform.rotation")
             (turn.toValue, turn.duration, turn.repeatCount) = (CGFloat.pi * 2, 0.7, .infinity)
             ring.add(turn, forKey: nil)
@@ -244,18 +248,16 @@ final class Marks: NSView {
         let origin = flip(screen.frame).origin
         func place(_ box: CGRect, _ x: CGFloat, _ y: CGFloat) -> CGRect { box.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -x, dy: -y) }
         CATransaction.begin()
-        CATransaction.setAnimationDuration(isShowing ? 0.09 : 0)
+        CATransaction.setAnimationDuration(isShowing && !Motion.isOff ? 0.09 : 0)
         word.frame = place(box, 3, 2)
         word.cornerRadius = 5
         CATransaction.setDisableActions(true)
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            word.backgroundColor = Sakura.pink.withAlphaComponent(0.4).cgColor
-            if let boxes {
-                piece.sublayers = boxes.map {
-                    let layer = CALayer()
-                    (layer.frame, layer.cornerRadius, layer.backgroundColor) = (place($0, 6, 3), 6, Sakura.pink.withAlphaComponent(0.13).cgColor)
-                    return layer
-                }
+        word.backgroundColor = Paint.mark.withAlphaComponent(0.42).cgColor
+        if let boxes {
+            piece.sublayers = boxes.map {
+                let layer = CALayer()
+                (layer.frame, layer.cornerRadius, layer.backgroundColor) = (place($0, 6, 3), 6, Paint.mark.withAlphaComponent(0.13).cgColor)
+                return layer
             }
         }
         CATransaction.commit()
@@ -335,6 +337,6 @@ final class Veil: NSView {
     override func draw(_ dirty: NSRect) {
         // Fully clear windows let clicks through.
         bounds.fill(NSColor.black.withAlphaComponent(0.02))
-        if start != nil { box.outline(Sakura.pink, round: 6, thick: 2.5) }
+        if start != nil { box.outline(Paint.mark, round: 6, thick: 2.5) }
     }
 }

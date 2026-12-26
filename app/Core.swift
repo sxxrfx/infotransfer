@@ -5,6 +5,11 @@ import AppKit
 enum Core {
     struct Word: Decodable, Equatable { var word, say: String }
 
+    struct Practised: Decodable, Equatable {
+        struct Word: Decodable, Equatable { var text: String, seconds: Double }
+        var firstSoundMs: Double, words: [Word]
+    }
+
     struct Settings: Decodable, Equatable {
         var key = "option", begin = "paragraph", speed = 1.25, silence = 0.5, softer = true
         var ownWords: [Word] = [], welcomed = false, menuBar = false
@@ -22,6 +27,8 @@ enum Core {
         /// The words light up in the app they came from.
         var inPlace = false
         var picture = false
+        /// How the practice sentence went, for a moment after its end.
+        var practised: Practised?
         var busy: Bool { status != "idle" }
     }
 

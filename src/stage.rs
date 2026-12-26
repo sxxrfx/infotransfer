@@ -101,6 +101,19 @@ impl App {
         }
     }
 
+    /// How the practice sentence of the first launch went, once it is over:
+    /// each word with its seconds, and the wait for the first sound.
+    fn practised(&self, state: &Value) -> Option<Value> {
+        let own = self.hands.reading.as_ref().is_some_and(|found| found.app == self.face.app);
+        let word = |(letters, long): (Range<usize>, Duration)| {
+            let letters = letters.start.checked_sub(self.stage.start)?..letters.end - self.stage.start;
+            Some(json!({ "text": String::from_utf16_lossy(self.stage.letters.get(letters)?), "seconds": long.as_secs_f64() }))
+        };
+        let words = || self.core.reader.said().into_iter().filter_map(word).collect::<Vec<_>>();
+        let is_over = own && self.is_resting() && !state["first_sound_ms"].is_null();
+        is_over.then(|| json!({ "first_sound_ms": state["first_sound_ms"], "words": words() }))
+    }
+
     /// Tells the window program what to show, starts it, or lets it go.
     fn show_state(&mut self, mut state: Value) {
         if self.is_wanted() {
@@ -121,6 +134,7 @@ impl App {
         }
         // One word can be taught; of longer texts only the caption is needed.
         let word = (state["size"] == "word").then(|| self.stage.text.clone());
+        let practised = self.practised(&state);
         let hands = &self.hands;
         let missing = [(eyes::NO_TEXT_PERMISSION, "text"), (eyes::NO_SCREEN_PERMISSION, "screen")].into_iter().find(|m| state["notice"] == m.0);
         let more = json!({
@@ -135,6 +149,7 @@ impl App {
             "looking": hands.looking,
             "resting": self.is_resting(),
             "in_place": self.is_in_place(),
+            "practised": practised,
             "picture": hands.reading.as_ref().is_some_and(|r| r.picture),
         });
         if let (Value::Object(state), Value::Object(more)) = (&mut state, more) {

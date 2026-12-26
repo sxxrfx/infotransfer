@@ -1,22 +1,29 @@
 import AppKit
 
-/// The Sakura colours, each with a light and a dark side.
-enum Sakura {
+/// The panels beside the user's work have one accent, on a light and a dark side.
+enum Paint {
+    static func color(_ v: Int) -> NSColor {
+        NSColor(srgbRed: CGFloat(v >> 16) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+    }
+
     private static func pair(_ light: Int, _ dark: Int) -> NSColor {
-        func color(_ v: Int) -> NSColor {
-            NSColor(srgbRed: CGFloat(v >> 16) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
-        }
         let (day, night) = (color(light), color(dark))
         return NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? night : day }
     }
 
-    static let back = pair(0xfbf6f3, 0x1e1a21), card = pair(0xffffff, 0x2b2530), control = pair(0xf5ecee, 0x372f3c)
-    static let line = pair(0xe4d4d9, 0x4a3f50), edge = pair(0x8f7584, 0x8c7b8d)
-    static let ink = pair(0x2b1d29, 0xf7eef0), soft = pair(0x655260, 0xc5b6c1)
-    static let pink = pair(0xb53f6d, 0xf2a7c3), pick = pair(0xf7d5e2, 0x54344a)
-    static let go = pair(0x9c3360, 0xf2a7c3), goInk = pair(0xffffff, 0x2a1220)
-    static let petal = pair(0xf0b6cb, 0x8d4f69), glow = pair(0xf4adc7, 0x944a6d)
-    static let stages = [pair(0xfbe7ea, 0x33242f), pair(0xeee6f4, 0x2c2636), pair(0xfbe9dc, 0x362a2d), pair(0xf7dfe4, 0x352530), pair(0xe2d6ee, 0x211d30)]
+    static let back = pair(0xf4f2ec, 0x07080b), card = pair(0xffffff, 0x13161f), control = pair(0xebe8df, 0x232733)
+    static let line = pair(0xe2dfd5, 0x2b2f3b), rim = pair(0xc3bfb3, 0x3a3e4a), edge = pair(0x7a7c84, 0x7d8292)
+    static let ink = pair(0x0b0d12, 0xf5f6f8), soft = pair(0x4d4f55, 0xb9bbc4)
+    static let accent = pair(0x3d1ba8, 0xd5c4ff), accentInk = pair(0xf6f1ff, 0x1c1036), pick = pair(0xd5c4ff, 0x3d1ba8)
+    /// Lies over the text of other apps, dark on light or light on dark.
+    static let mark = color(0x7a5cff)
+}
+
+/// The tiles of the first launch, the same in light and dark. Lime is always what is heard.
+enum Tile {
+    static let indigo = Paint.color(0x3d1ba8), indigoInk = Paint.color(0xf6f1ff), deep = Paint.color(0x2b1166), dim = Paint.color(0x7a62cc)
+    static let lime = Paint.color(0xddfb4b), limeInk = Paint.color(0x111214), limeDim = Paint.color(0x5a6426)
+    static let petal = Paint.color(0xffb8da)
 }
 
 /// One piece of a moving picture, in a space 400 wide and 300 high.
@@ -31,7 +38,7 @@ struct Shape {
     var text = ""
     var size: CGFloat = 14
     var weight = NSFont.Weight.semibold
-    var ink = Sakura.ink
+    var ink = Tile.indigo
     var left = false
     var kind = Kind.plain
     var turn: CGFloat = 0
@@ -60,7 +67,7 @@ struct Shape {
             leaf.addCurve(to: CGPoint(x: -a, y: b), control1: CGPoint(x: a, y: b * 0.7), control2: CGPoint(x: a * 0.3, y: b))
             leaf.addCurve(to: CGPoint(x: a, y: -b), control1: CGPoint(x: -a, y: -b * 0.7), control2: CGPoint(x: -a * 0.3, y: -b))
             context.addPath(leaf)
-            context.setFillColor((fill ?? Sakura.petal).cgColor)
+            context.setFillColor((fill ?? Tile.petal).cgColor)
             context.fillPath()
         case .plain:
             let inner = stroke == nil ? box : box.insetBy(dx: thick / 2, dy: thick / 2)
@@ -80,12 +87,11 @@ struct Shape {
 /// A moving picture. It plays twice, then rests on a still frame until pointed at.
 final class Film: NSView {
     var scene: Scene { didSet { play(2) } }
-    private let back: () -> NSColor
     private var plays = 0.0, began = 0.0, now = 0.0
     private var link: CADisplayLink?
 
-    init(_ scene: Scene, back: @escaping () -> NSColor) {
-        (self.scene, self.back) = (scene, back)
+    init(_ scene: Scene) {
+        self.scene = scene
         super.init(frame: .zero)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
@@ -101,7 +107,7 @@ final class Film: NSView {
 
     func play(_ times: Double) {
         stop()
-        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard window != nil, !Motion.isOff else { return }
         (plays, began, now) = (times, CACurrentMediaTime(), 0)
         link = displayLink(target: self, selector: #selector(step))
         link?.add(to: .main, forMode: .common)
@@ -121,7 +127,10 @@ final class Film: NSView {
 
     override func draw(_ dirty: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        back().setFill()
+        let tile = CGPath(roundedRect: bounds, cornerWidth: 20, cornerHeight: 20, transform: nil)
+        context.addPath(tile)
+        context.clip()
+        Tile.indigo.setFill()
         bounds.fill()
         Scene.petals(now, in: bounds.size).forEach { $0.draw(context) }
         let scale = bounds.width / 433

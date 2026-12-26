@@ -8,7 +8,7 @@ struct Scene {
 
     static func named(_ name: String) -> Scene {
         switch name {
-        case "key": Scene(length: { 4 }, still: 0.9, shapes: key)
+        case "key": Scene(length: { 4 }, still: 1.1, shapes: key)
         case "begin": Scene(length: { 5 }, still: 2.6, shapes: begin)
         case "pace": Scene(length: { paceTimes().whole }, still: 2, shapes: pace)
         default: Scene(length: { 9 }, still: 3.6, shapes: grow)
@@ -21,7 +21,7 @@ struct Scene {
             let across = (n * 0.193 + 0.04 * sin(t * 0.6 + n * 2) + 1).truncatingRemainder(dividingBy: 1)
             let down = (t * (0.03 + 0.012 * Double(i % 4)) + n * 0.137).truncatingRemainder(dividingBy: 1.15) - 0.08
             return Shape(x: across * size.width, y: down * size.height, w: 12 + CGFloat(i % 3) * 5, h: 8 + CGFloat(i % 3) * 3,
-                         fill: Sakura.petal, alpha: 0.5, kind: .leaf, turn: t * 24 + n * 50)
+                         fill: Tile.petal, kind: .leaf, turn: t * 24 + n * 50)
         }
     }
 
@@ -38,7 +38,7 @@ struct Scene {
     private struct Page {
         /// Every word in order, and the first word of each block.
         var words: [CGRect] = [], starts: [Int] = []
-        let sheet = Shape(x: 40, y: 24, w: 320, h: 212, r: 12, fill: Sakura.card, stroke: Sakura.line)
+        let sheet = Shape(x: 40, y: 24, w: 320, h: 212, r: 14, fill: Tile.deep)
 
         init() {
             let lengths: [CGFloat] = [34, 22, 46, 28, 38, 18, 42, 30]
@@ -71,32 +71,34 @@ struct Scene {
             }
         }
 
-        /// The sheet with a piece of it tinted, and one word lit.
+        /// The sheet with the words of a piece bright, and one of them lit.
         func shapes(_ piece: Range<Int>, lit: Int) -> [Shape] {
-            [sheet] + piece.map { Shape(x: words[$0].minX - 5, y: words[$0].minY - 5, w: words[$0].width + 10, h: 18, r: 3, fill: Sakura.pick) }
-                + words.enumerated().map { i, word in Shape(x: word.minX, y: word.minY, w: word.width, h: 8, r: 4, fill: i == lit ? Sakura.pink : Sakura.edge, alpha: i == lit ? 1 : 0.7) }
+            [sheet] + words.enumerated().map { i, word in
+                let grown: CGFloat = i == lit ? 3 : 0
+                return Shape(x: word.minX - grown, y: word.minY - grown, w: word.width + 2 * grown, h: 8 + 2 * grown, r: 4 + grown,
+                             fill: i == lit ? Tile.lime : piece.contains(i) ? Tile.indigoInk : Tile.dim)
+            }
         }
     }
 
     private static func cap(_ x: CGFloat, _ y: CGFloat, _ down: Bool, _ label: String, _ w: CGFloat = 52) -> [Shape] {
-        [Shape(x: x, y: y + 5, w: w, h: 44, r: 10, fill: Sakura.edge, alpha: 0.55),
-         Shape(x: x, y: y + (down ? 4 : 0), w: w, h: 44, r: 10, fill: down ? Sakura.pink : Sakura.card, stroke: down ? Sakura.pink : Sakura.edge,
-               text: label, size: 20, ink: down ? Sakura.goInk : Sakura.ink)]
+        [Shape(x: x, y: y + 5, w: w, h: 44, r: 10, fill: Tile.deep),
+         Shape(x: x, y: y + (down ? 4 : 0), w: w, h: 44, r: 10, fill: down ? Tile.lime : Tile.indigoInk, text: label, size: 20, ink: down ? Tile.limeInk : Tile.indigo)]
     }
 
     private static func hand(_ x: CGFloat, _ y: CGFloat) -> Shape { Shape(x: x, y: y, w: 16, h: 22, kind: .hand) }
 
     private static func chips(_ sizes: [String], on: String, wide: CGFloat = 88) -> [Shape] {
-        [Shape(x: 24, y: 250, w: CGFloat(sizes.count) * wide + 10, h: 34, r: 12, fill: Sakura.back, stroke: Sakura.edge)] + sizes.enumerated().map { i, size in
-            Shape(x: 30 + CGFloat(i) * wide, y: 255, w: wide - 4, h: 24, r: 9, fill: size == on ? Sakura.pink : nil, text: size.capitalized, size: 13, ink: size == on ? Sakura.goInk : Sakura.ink)
+        [Shape(x: 24, y: 250, w: CGFloat(sizes.count) * wide + 10, h: 34, r: 12, fill: Tile.indigoInk)] + sizes.enumerated().map { i, size in
+            Shape(x: 30 + CGFloat(i) * wide, y: 255, w: wide - 4, h: 24, r: 9, fill: size == on ? Tile.lime : nil, text: size.capitalized, size: 13, ink: size == on ? Tile.limeInk : Tile.indigo)
         }
     }
 
     private static func talk(_ t: Double, _ alpha: CGFloat) -> [Shape] {
         guard alpha > 0 else { return [] }
-        return [Shape(x: 140, y: 252, w: 120, h: 24, r: 12, fill: Sakura.back, stroke: Sakura.edge, alpha: alpha)] + (0..<9).map { i in
+        return [Shape(x: 140, y: 252, w: 120, h: 24, r: 12, fill: Tile.deep, alpha: alpha)] + (0..<9).map { i in
             let h = 4 + 9 * abs(sin(t * 5 + Double(i) * 1.1))
-            return Shape(x: 160 + CGFloat(i) * 9.5, y: 264 - h / 2, w: 4, h: h, r: 2, fill: Sakura.pink, alpha: alpha)
+            return Shape(x: 160 + CGFloat(i) * 9.5, y: 264 - h / 2, w: 4, h: h, r: 2, fill: Tile.lime, alpha: alpha)
         }
     }
 
@@ -128,10 +130,10 @@ struct Scene {
         }
         let center: CGFloat = fn ? 28 : x - 24, age = (beat - 0.85) / 0.9
         guard age > 0, age < 1 else { return out }
-        return out + (0..<3).map { i in
+        return (0..<3).map { i in
             let k = max(0, age - Double(i) * 0.13) * 110
-            return Shape(x: center - k, y: 172 - k, w: 2 * k, h: 2 * k, r: k, stroke: Sakura.pink, thick: 2.5, alpha: (1 - age) * 0.7)
-        }
+            return Shape(x: center - k, y: 172 - k, w: 2 * k, h: 2 * k, r: k, stroke: Tile.lime, thick: 3, alpha: 1 - age)
+        } + out
     }
 
     /// When the first paragraph ends, when the second starts, and the whole.
@@ -144,7 +146,7 @@ struct Scene {
         let page = Page(), times = paceTimes(), rate = 3.6 * Core.state.settings.speed, quiet = t > times.first && t < times.second
         let lit = quiet ? -1 : t <= times.first ? Int(t * rate) : page.starts[1] + Int((t - times.second) * rate)
         var out = page.shapes(t < times.second ? 0..<page.starts[1] : page.piece("paragraph"), lit: lit)
-        if quiet { out.append(Shape(x: 64, y: 109, w: 272 * (t - times.first) / (times.second - times.first), h: 3, r: 1.5, fill: Sakura.pink, alpha: 0.7)) }
+        if quiet { out.append(Shape(x: 64, y: 109, w: 272 * (t - times.first) / (times.second - times.first), h: 4, r: 2, fill: Tile.lime)) }
         return out + talk(t, quiet ? 0 : 1)
     }
 }

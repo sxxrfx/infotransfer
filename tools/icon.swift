@@ -11,7 +11,7 @@ func icon(_ size: Int) -> Data {
 
     // Apple's grid: the tile fills 824 of 1024.
     context.addPath(CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), cornerWidth: 186, cornerHeight: 186, transform: nil))
-    context.setFillColor(color(0xfbe7ea))
+    context.setFillColor(color(0x3d1ba8))
     context.fillPath()
 
     context.translateBy(x: 512, y: 500)
@@ -25,17 +25,19 @@ func icon(_ size: Int) -> Data {
         context.saveGState()
         context.rotate(by: CGFloat(i) * 2 * .pi / 5)
         context.addPath(petal)
-        context.setFillColor(color(0xf0a3bf))
-        context.setStrokeColor(color(0xfbe7ea))
+        context.setFillColor(color(0xffb8da))
+        context.setStrokeColor(color(0x3d1ba8))
         context.setLineWidth(12)
         context.setLineJoin(.round)
         context.drawPath(using: .fillStroke)
         context.restoreGState()
     }
-    context.setFillColor(color(0x9c3360))
-    for (i, height) in [70, 150, 210, 150, 70].enumerated() {
-        let bar = CGRect(x: CGFloat(i - 2) * 58 - 18, y: -CGFloat(height) / 2, width: 36, height: CGFloat(height))
-        context.addPath(CGPath(roundedRect: bar, cornerWidth: 18, cornerHeight: 18, transform: nil))
+    context.setFillColor(color(0x3d1ba8))
+    context.fillEllipse(in: CGRect(x: -168, y: -168, width: 336, height: 336))
+    context.setFillColor(color(0xddfb4b))
+    for (i, height) in [64, 136, 200, 136, 64].enumerated() {
+        let bar = CGRect(x: CGFloat(i - 2) * 52 - 16, y: -CGFloat(height) / 2, width: 32, height: CGFloat(height))
+        context.addPath(CGPath(roundedRect: bar, cornerWidth: 16, cornerHeight: 16, transform: nil))
         context.fillPath()
     }
     return image.representation(using: .png, properties: [:])!

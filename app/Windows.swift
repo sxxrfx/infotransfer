@@ -12,6 +12,10 @@ final class Windows: NSObject, NSWindowDelegate {
     private(set) weak var practice: NSTextView?
     private weak var sentence: Sentence?
     private var film: Film?
+    private var result: Result?
+    /// The steps that have been shown, and how the practice went.
+    private var seen: Set<Int> = []
+    private(set) var practised: Core.Practised?
     private var built = ""
     /// A word that is being taught, and the one that was removed last.
     private var teaching: Core.Word?, gone: Core.Word?
@@ -26,16 +30,16 @@ final class Windows: NSObject, NSWindowDelegate {
         Core.run("window", ["name": name])
         if name == "settings", Core.state.login == nil { Core.run("login") }
         if window == nil {
-            let screen = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame.size
-            let size = name == "welcome"
-                ? CGSize(width: min(1400, max(900, screen.width * 0.76)), height: min(900, max(600, screen.height * 0.78)))
-                : CGSize(width: 660, height: 540)
+            let screen = App.screen ?? (NSScreen.main ?? NSScreen.screens[0]).visibleFrame.size
+            let wide = min(1400, max(900, screen.width * 0.76))
+            // On an upright screen the text needs its width more than the picture its height.
+            let size = name == "welcome" ? CGSize(width: wide, height: min(900, wide / 1.45, max(600, screen.height * 0.78))) : CGSize(width: 660, height: 540)
             let window = Window(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             window.title = name == "welcome" ? "Welcome to InfoTransfer" : "InfoTransfer Settings"
             (window.titleVisibility, window.titlebarAppearsTransparent, window.isReleasedWhenClosed) = (.hidden, true, false)
             (window.titlebarSeparatorStyle, window.isMovableByWindowBackground) = (.none, true)
             // For the colours of the screen itself macOS takes twice the memory.
-            (window.backgroundColor, window.colorSpace) = (Sakura.back, .sRGB)
+            (window.backgroundColor, window.colorSpace) = (Paint.back, .sRGB)
             window.delegate = self
             let content = Flipped(frame: CGRect(origin: .zero, size: size))
             window.contentView = content
@@ -82,13 +86,15 @@ final class Windows: NSObject, NSWindowDelegate {
         if name == "welcome", !settings.welcomed { Core.run("set", ["welcomed": true]) }
         window?.makeFirstResponder(nil)
         window?.contentView = nil
-        (window, name, film, built, teaching, gone, part) = (nil, nil, nil, "", nil, nil, "key")
+        (window, name, film, result, practised, built, teaching, gone, part) = (nil, nil, nil, nil, nil, "", nil, nil, "key")
+        seen = []
         Core.run("window", ["name": NSNull()])
     }
 
     /// Draws again after a change; builds again only when there is something else to show.
     func refresh() {
         guard let window else { return }
+        if name == "welcome", let new = Core.state.practised { practised = new }
         guard built == shape else { return build() }
         sentence?.show(name == "welcome" ? main : main + more, open: part)
         window.contentView?.redraw()
@@ -98,7 +104,7 @@ final class Windows: NSObject, NSWindowDelegate {
     private var shape: String {
         // Only the sample button changes while reading; the practice sentence must keep its selection.
         let busy = Core.state.busy && (name == "settings" || step == 1)
-        return "\(name ?? "") \(step) \(part) \(Core.state.maySeeText) \(busy) \(settings.ownWords) \(String(describing: teaching)) \(gone?.word ?? "")" + (name == "welcome" ? settings.key : "")
+        return "\(name ?? "") \(step) \(part) \(Core.state.maySeeText) \(busy) \(settings.ownWords) \(String(describing: teaching)) \(gone?.word ?? "")" + (name == "welcome" ? "\(settings.key) \(String(describing: practised))" : "")
     }
 
     private func build() {
@@ -107,7 +113,7 @@ final class Windows: NSObject, NSWindowDelegate {
         let focused = window?.firstResponder as? Press, typing = typing, editor = typing?.currentEditor()
         let typed = editor?.string ?? "", chosen = editor?.selectedRange ?? NSRange()
         typing?.delegate = nil
-        content.subviews.filter { $0 !== film }.forEach { $0.removeFromSuperview() }
+        content.subviews.filter { $0 !== film && $0 !== result }.forEach { $0.removeFromSuperview() }
         name == "welcome" ? welcome(content) : preferences(content)
         content.redraw()
         if let focused, let view = content.find(focused.name) { window?.makeFirstResponder(view) }
@@ -168,7 +174,7 @@ final class Windows: NSObject, NSWindowDelegate {
         return view
     }
 
-    /// The control for the pink word that is open.
+    /// The control for the word that is open.
     private func control(_ width: CGFloat) -> Panel {
         let panel = Panel(width: width)
         func choices(_ title: String, _ setting: String, _ now: @escaping () -> String, _ all: [(String, String)]) {
@@ -267,68 +273,90 @@ final class Windows: NSObject, NSWindowDelegate {
         build()
     }
 
-    private func welcome(_ content: Flipped) {
-        let size = content.bounds.size, stage = (size.width * 0.51).rounded(), wide = size.width - stage - 96, x = stage + 48
-        let key = settings.key == "fn" ? "Fn" : "right Option"
-
+    /// The moving picture, or how the practice went once it is over.
+    private func picture(_ content: Flipped, _ box: CGRect) {
         let scene = step == 1 ? ["key", "begin"].first { $0 == part } ?? "pace" : "grow"
         if let film {
             if film.accessibilityIdentifier() != scene { film.scene = .named(scene) }
         } else {
-            let film = Film(.named(scene)) { [weak self] in Sakura.stages[self?.step ?? 0] }
-            content.put(film, 0, 0, stage, size.height)
+            let film = Film(.named(scene))
+            content.put(film, box.minX, box.minY, box.width, box.height)
             self.film = film
         }
         film?.setAccessibilityIdentifier(scene)
 
-        var y: CGFloat = 72
-        func add(_ view: NSView, _ height: CGFloat, gap: CGFloat = 0) {
-            content.put(view, x, y, wide, height)
-            y += height + gap
+        guard step == 2, let practised, result?.story != practised else {
+            if step != 2 { result?.removeFromSuperview(); result = nil }
+            return
         }
-        func words(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor, gap: CGFloat) {
-            let view = label(text, size, weight, color)
+        let new = Result(practised), old = result
+        content.put(new, box.minX, box.minY, box.width, box.height)
+        new.enter()
+        result = new
+        old?.removeFromSuperview()
+    }
+
+    private func welcome(_ content: Flipped) {
+        let size = content.bounds.size, stage = (size.width * 0.51).rounded(), wide = size.width - stage - 96, x = stage + 48
+        let key = settings.key == "fn" ? "Fn" : "right Option", isNew = seen.insert(step).inserted
+        picture(content, CGRect(x: 14, y: 14, width: stage - 14, height: size.height - 28))
+
+        var y: CGFloat = 72, late = 0.0
+        /// The parts rise one after the other, the first time a step is seen.
+        func add(_ view: NSView, _ height: CGFloat, gap: CGFloat = 0) {
+            content.put(isNew ? Mask(view) : view, x, y, wide, height)
+            if isNew {
+                view.frame.size = CGSize(width: wide, height: height)
+                Motion.rise(view, by: height, after: late)
+            }
+            y += height + gap
+            late += 0.06
+        }
+        func words(_ text: String, _ color: NSColor = Paint.soft, gap: CGFloat = 0) {
+            let view = label(text, 15, .regular, color)
             add(view, ceil(view.sizeThatFits(CGSize(width: wide, height: 400)).height), gap: gap)
         }
-
-        let (title, lead) = [
-            ("Tap one key to listen", "Heart starts at once with the words you selected, or the text you point at. Nothing leaves this Mac."),
-            ("Finish this sentence", "Change any pink word. You can come back to this at any time."),
-            ("Try it here", "Point at this sentence and tap \(key). Then hold the key and press ← for one word."),
-        ][step]
-        words(title, 32, .semibold, Sakura.ink, gap: 12)
-        words(lead, 17, .regular, Sakura.soft, gap: 24)
+        func title(_ text: String) {
+            let view = headline(text, CGSize(width: wide, height: 210))
+            add(view, ceil(view.sizeThatFits(CGSize(width: wide, height: 400)).height), gap: 18)
+        }
 
         switch step {
         case 0:
-            let panel = Panel(width: wide), text = wide - 36
+            title("Tap one key to listen")
+            words("Heart starts at once with the words you selected, or the text you point at. Nothing leaves this Mac.", gap: 28)
+            let panel = Panel(width: wide), text = wide - 40
             let head = label(Core.state.maySeeText ? "InfoTransfer can see what you select" : "First, let it see what you select", 15, .semibold)
-            let body = label(Core.state.maySeeText ? "You can turn this off again in System Settings." : "macOS asks you to allow this. Turn on InfoTransfer in the list that opens.", 15, .regular, Sakura.soft)
+            let body = label(Core.state.maySeeText ? "You can turn this off again in System Settings." : "macOS asks you to allow this. Turn on InfoTransfer in the list that opens.", 15, .regular, Paint.soft)
             let tall = ceil(body.sizeThatFits(CGSize(width: text, height: 200)).height)
-            panel.put(head, 18, 18, text, 20)
-            panel.put(body, 18, 42, text, tall)
+            panel.put(head, 20, 18, text, 20)
+            panel.put(body, 20, 42, text, tall)
             if !Core.state.maySeeText {
                 let button = Button("Open the list", .second) { Core.run("allow", ["what": "text"]) }
-                panel.put(button, 18, 56 + tall, button.room, 38)
+                panel.put(button, 20, 56 + tall, button.room, 38)
             }
             add(panel, tall + (Core.state.maySeeText ? 60 : 112))
         case 1:
-            let view = say(main, 25, wide)
-            add(view, view.frame.height, gap: 18)
+            // The largest control fits below, so that the sentence stays as large as it is.
+            let view = say(main, Sentence.largest(main, in: CGSize(width: wide, height: 330), 40), wide)
+            add(view, view.frame.height, gap: 20)
             let panel = control(wide)
-            add(panel, panel.height)
+            add(panel, panel.height, gap: 18)
+            words("Change any underlined word. You can come back to this at any time.")
         default:
-            let panel = Panel(width: wide), text = NSTextView(frame: CGRect(x: 0, y: 0, width: wide - 36, height: 10))
+            title("Try it here")
+            words("Point at this sentence and tap \(key). Then hold the key and press ← for one word.", gap: 28)
+            let panel = Panel(width: wide), text = NSTextView(frame: CGRect(x: 0, y: 0, width: wide - 48, height: 10))
             text.string = "The first warm week of spring brings the cherry trees into flower, all at once."
-            (text.isEditable, text.drawsBackground, text.font, text.textColor) = (false, false, .systemFont(ofSize: 19), Sakura.ink)
+            (text.isEditable, text.drawsBackground, text.font, text.textColor) = (false, false, .systemFont(ofSize: 26, weight: .semibold), Paint.ink)
             text.textContainer?.lineFragmentPadding = 0
-            text.selectedTextAttributes = [.backgroundColor: Sakura.pick]
+            text.selectedTextAttributes = [.backgroundColor: Paint.pick]
             text.setAccessibilityLabel("A sentence to try")
             text.sizeToFit()
-            panel.put(text, 18, 16, wide - 36, text.frame.height)
+            panel.put(text, 24, 20, wide - 48, text.frame.height)
             practice = text
-            add(panel, text.frame.height + 32, gap: 18)
-            words("Open InfoTransfer again to change anything.", 15, .regular, Sakura.soft, gap: 0)
+            add(panel, text.frame.height + 40, gap: 18)
+            words("Open InfoTransfer again to change anything.")
         }
 
         let foot = size.height - 32 - 42
@@ -350,11 +378,11 @@ final class Windows: NSObject, NSWindowDelegate {
 
     private func preferences(_ content: Flipped) {
         let size = content.bounds.size, wide = size.width - 88, foot = size.height - 22 - 36
-        let view = say(main + more, 23, wide)
-        content.put(view, 44, 50, wide, view.frame.height)
+        let view = say(main + more, 26, wide)
+        content.put(view, 44, 46, wide, view.frame.height)
 
         // A long list of words scrolls; everything else fits.
-        let panel = control(wide), top = 50 + view.frame.height + 18, tall = min(panel.height, foot - 14 - top)
+        let panel = control(wide), top = 46 + view.frame.height + 16, tall = min(panel.height, foot - 14 - top)
         panel.frame.size.height = panel.height
         if tall < panel.height {
             let scroll = NSScrollView()
@@ -407,7 +435,7 @@ final class Dot: Press {
 
     required init?(coder: NSCoder) { nil }
     override func draw(_ dirty: NSRect) {
-        bounds.insetBy(dx: 4, dy: 8).fill(isOn ? Sakura.pink : Sakura.edge.withAlphaComponent(hovered ? 0.8 : 0.45), round: 4)
+        bounds.insetBy(dx: 4, dy: 8).fill(isOn ? Paint.accent : hovered ? Paint.edge : Paint.rim, round: 4)
     }
 }
 
