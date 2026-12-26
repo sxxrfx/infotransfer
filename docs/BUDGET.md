@@ -34,7 +34,8 @@ the checks added about 4,500 lines to the first version of the new app.
   27 ms. This was at night, on a quiet Mac. The very first start after a build takes about 350 ms, because macOS
   checks the program.
 - **First sound** is on the Mac's own speakers, from letting go of the key to the first sound in the
-  air, with the delay that the speakers report. The volume was zero. The key was given by command, not by a finger.
+  air, with the delay that the speakers report. The volume was zero, and the output was opened only for this measurement: all
+  other tests count the sound and open none. The key was given by command, not by a finger.
   The text was one selected paragraph in a native app, and it was compared with what was read.
 - **Waiting** takes no processor time: 0 to 0.02 ms in each of nine seconds.
 - **Lines** are all we wrote in code, with tests and tools, without the headers of others:
@@ -75,11 +76,12 @@ The windows are a program of their own, and it runs only while there is somethin
 | | The core | The windows |
 |---|---|---|
 | Waiting | 3.9 MB | not running |
-| Waiting, after something was read | 7.3 MB | not running |
-| Reading | 44 MB | 17 MB |
-| Settings open | 4 MB | 54 MB |
-| First launch, with its moving picture | 4 MB | 160 MB |
-| Waiting, with the picture always in the menu bar | 4 MB | 12 MB, and up to 26 MB after the settings were open |
+| Waiting, after something was read | 6.3 MB | not running |
+| Reading | 43 MB | 19 MB |
+| Settings open | 4 MB | 20 to 25 MB |
+| First launch, with its moving picture | 4 MB | 121 to 123 MB |
+| First launch, while the result of the practice comes in | 6 MB | 168 MB for a moment, then 60 MB |
+| Waiting, with the picture always in the menu bar | 4 MB | 11 MB, and 18 MB after the settings were open |
 
 An earlier version of this file said that an empty menu bar app takes 24 MB. That is true only for a program in
 `Contents/MacOS` of an app: there macOS also loads SwiftUI and WebKit into it. The same program takes 12 MB when it lies loose

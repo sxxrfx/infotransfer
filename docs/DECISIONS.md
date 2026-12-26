@@ -108,7 +108,7 @@ white and white text on black both keep a contrast of 7.3 to 1. Lime, the colour
 Heart took for each word. The core measured both while it read. If the Mac was busy, the number is a bad one, and it is shown all the same.
 
 **Motion once, and never while reading.** A step of the first launch comes in the first time it is seen. The bar, the marks and
-the settings are used many times a day and are simply there. The moving picture plays twice and rests; under the result it is gone.
+the settings are used many times a day and are there at once. The moving picture plays twice and rests; under the result it is gone.
 With "Reduce motion" in macOS nothing moves.
 
 **An empty toolbar in the first launch.** The picture lies 8 points inside the window. Without a toolbar macOS puts the window's three buttons
