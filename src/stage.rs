@@ -9,9 +9,6 @@ use serde_json::{Value, json};
 use std::ops::Range;
 use std::time::Duration;
 
-/// How long the windows and what they need stay after the last use.
-const REST: Duration = Duration::from_secs(20);
-
 #[derive(Default)]
 pub struct Stage {
     /// The state as it was before.
@@ -121,11 +118,13 @@ impl App {
             self.stage.quiet_since = None;
             self.start_face();
         } else if self.face.is_open() {
+            // The windows and what they need stay as long as the voice.
+            let rest = self.core.reader.timing.rest;
             let since = *self.stage.quiet_since.get_or_insert_with(|| {
-                app::after(REST.as_secs_f64() + 0.1, App::refresh);
+                app::after(rest.as_secs_f64() + 0.1, App::refresh);
                 Instant::now()
             });
-            if since.elapsed() >= REST {
+            if since.elapsed() >= rest {
                 self.stage.quiet_since = None;
                 self.face.end();
             }

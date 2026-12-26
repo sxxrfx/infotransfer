@@ -27,4 +27,4 @@ Preconditions:
 ## Gotchas
 
 - A notice goes by itself after six seconds.
-- A dead sound output needs a pretend one: `reading_is_never_claimed_without_sound` and `an_output_that_never_starts_is_reported_and_holds_nothing_up` in `src/reader/tests.rs`.
+- A dead sound output needs a pretend one: `it_never_says_reading_without_sound` and `an_output_that_never_starts_is_reported_and_holds_nothing_up` in `src/tests/reading.rs`.

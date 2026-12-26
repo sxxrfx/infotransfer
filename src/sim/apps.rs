@@ -215,7 +215,7 @@ impl Ref {
             let has_focus = app.focus == Some(at) && !app.selected.is_empty();
             return match name {
                 "AXRole" => Some(Ref::from_text(this.role)),
-                "AXSubrole" => Some(Ref::from_text(this.detail)).filter(|_| !this.detail.is_empty()),
+                "AXSubrole" => (!this.detail.is_empty()).then_some(Ref::from_text(this.detail)),
                 "AXValue" => this.text.as_deref().map(Ref::from_text),
                 "AXChildren" => Some(Ref::List((at + 1..app.all.len()).filter(|i| app.all[*i].1 == at).map(part).collect())),
                 "AXFrame" => Some(Ref::Place(app.frame_of(at))),

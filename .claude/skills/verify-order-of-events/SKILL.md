@@ -70,7 +70,7 @@ Sync commit: `a6b1186` (the models described the code at this commit)
 4. For a new guard add a switch to the model and to `Reading.cfg` or `Copies.cfg`. The check finds it there and turns it off.
 5. Move the sync commit forward only after you have confirmed that the models describe the code at the new commit.
 
-**A real bug or a wrong model?** Walk through the counterexample with the code open. Name the line that does each step. If every step has a line and nothing in the code forbids that order, it is a bug: write a test in `src/reader/tests.rs`, `src/line.rs` or `tests/app.rs` that forces this order, see it fail, and then repair the code. If a step has no line, or a lock forbids the order, the model is wrong: repair it and say in the commit why.
+**A real bug or a wrong model?** Walk through the counterexample with the code open. Name the line that does each step. If every step has a line and nothing in the code forbids that order, it is a bug: write a test in `src/tests`, `src/line.rs` or `tests/app.rs` that forces this order, see it fail, and then repair the code. If a step has no line, or a lock forbids the order, the model is wrong: repair it and say in the commit why.
 
 **When only the random test fails**, it prints a seed and what the user did. Then the model lacks a step that the code has. Find it before you touch the code.
 

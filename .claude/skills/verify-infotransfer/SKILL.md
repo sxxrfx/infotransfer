@@ -56,7 +56,7 @@ $D it screenshot path=$PWD/target/proof/bar.png window=bar look=dark
 - `target/proof/<feature>/log.txt` has each step, the app's answer, and `PROVEN` or `BROKEN` with the reason. The pictures are beside it.
 - `target/proof/results.json` has the result of every sub-feature, and the commit and time of the build.
 - A proof goes the user's way: the key, a control, or a command that the user has too. It shows the step and what came of it. Look at the pictures; that a file exists proves nothing.
-- `not driven` is not `proven`. The reasons are in `OPEN` in `drive.py`. `src/reader/tests.rs` and `tests/app.rs` cover some of them, which is worth saying, but is not the same.
+- `not driven` is not `proven`. The reasons are in `OPEN` in `drive.py`. `src/tests` and `tests/app.rs` cover some of them, which is worth saying, but is not the same.
 - The sound is made and counted, and played nowhere: every sound output that is opened costs the whole Mac memory. Whether the Mac's own output plays it, and whether the reading is good to listen to, needs a person.
 
 ## Cleanup
@@ -66,7 +66,7 @@ $D it screenshot path=$PWD/target/proof/bar.png window=bar look=dark
 ## Helpers
 
 - `drive.py` is the driver. `python3 drive.py` without a command prints what it can do.
-- `page.swift` is the made-up page: a text, a web page, a picture of a text, or a password field. `drive.py` compiles it when needed. `target/proof/page copy <text>` fills the clipboard for tests.
+- `tests/page.swift` is the made-up page: a text, a web page, a picture of a text, or a password field. `drive.py` compiles it when needed. `target/proof/page copy <text>` fills the clipboard for tests.
 
 ## Rules
 

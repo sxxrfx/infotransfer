@@ -4,7 +4,7 @@
   drive.py doctor                 is there an app worth driving?
   drive.py prove [feature]...     drives every feature in features/, or the ones named
   drive.py start [settings]       one step at a time: opens a copy, with settings such as '{"key": "fn"}'
-  drive.py page <kind> [...]        opens a made-up page and prints its process number (see page.swift)
+  drive.py page <kind> [...]        opens a made-up page and prints its process number (see tests/page.swift)
   drive.py it <command> [...]       one command of the app
   drive.py controls               what cua-driver sees in its windows
   drive.py click <control>        presses a control, by the start of its name
@@ -868,7 +868,7 @@ OPEN = {
     "login-change": "Turning it on. That would change the user's login items.",
     "menu-click": "Clicking the picture in the menu bar. The hidden copies keep it out of the user's menu bar.",
     "permission-list": "Open the list. It would open System Settings over the user's work.",
-    "cannot-no-sound": "A sound output that is dead or never starts. The Mac's own cannot be broken from here; src/reader/tests.rs does it with a pretend one.",
+    "cannot-no-sound": "A sound output that is dead or never starts. The Mac's own cannot be broken from here; src/tests/reading.rs does it with a pretend one.",
 }
 
 JOURNEYS = [
@@ -930,8 +930,8 @@ def locked():
 
 def prepare():
     PROOF.mkdir(parents=True, exist_ok=True)
-    if not PAGE.exists() or PAGE.stat().st_mtime < (HERE / "page.swift").stat().st_mtime:
-        subprocess.run(["swiftc", "-O", "-swift-version", "5", HERE / "page.swift", "-o", PAGE], check=True)
+    if not PAGE.exists() or PAGE.stat().st_mtime < (REPO / "tests/page.swift").stat().st_mtime:
+        subprocess.run(["swiftc", "-O", "-swift-version", "5", REPO / "tests/page.swift", "-o", PAGE], check=True)
     # macOS takes its time over the first picture that a newly built program reads.
     subprocess.run([APP / "Contents/MacOS/Sight"], stdout=subprocess.DEVNULL, timeout=300)
 

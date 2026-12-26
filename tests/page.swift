@@ -1,6 +1,8 @@
 // A made-up page to read from, in a program of its own. Nobody sees it, but other programs can read it.
-//   page text|web|picture|password [select=<paragraph>] [at=<x>,<y>]     prints its process number once it is ready, ends after five minutes
-//   page copy <text> [secret]                                            copies to the clipboard for tests, never to the user's
+//   page text|web|picture|password [select=<paragraph>] [at=<x>,<y>] [focus=no]
+//       prints its process number and the corner of its window once it is ready, and ends after five minutes
+//   page copy <text> [secret]
+//       copies to the clipboard for tests, never to the user's
 // With `at` it is visible there: give a place on a display of its own, not on the user's.
 
 import AppKit
@@ -28,7 +30,20 @@ final class Front: NSWindow {
     override var isKeyWindow: Bool { option("focus") != "no" }
 }
 
-let app = NSApplication.shared
+/// Says that the page is there, once its words are and its paragraph is selected.
+func ready() {
+    let corner = window.contentRect(forFrameRect: window.frame)
+    print(getpid(), Int(corner.minX), Int(NSScreen.screens[0].frame.height - corner.maxY))
+    fflush(stdout)
+}
+
+final class Loading: NSObject, WKNavigationDelegate {
+    func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+        view.evaluateJavaScript(chosen.map { "getSelection().selectAllChildren(document.getElementById('p\($0)'))" } ?? "0") { _, _ in ready() }
+    }
+}
+
+let app = NSApplication.shared, loading = Loading()
 app.setActivationPolicy(.accessory)
 let size = CGSize(width: 900, height: 640), chosen = option("select").flatMap { Int($0) }
 let window = Front(contentRect: CGRect(origin: CGPoint(x: 100, y: 200), size: size), styleMask: words.first == "picture" ? [.borderless] : [.titled], backing: .buffered, defer: false)
@@ -59,11 +74,9 @@ case "web":
     let view = WKWebView(frame: CGRect(origin: .zero, size: size))
     let page = story.enumerated().map { $0 == 0 ? "<h1 id=p0>\($1)</h1>" : "<p id=p\($0)>\($1.replacingOccurrences(of: "warm week", with: "<b>warm week</b>"))</p>" }
     window.contentView = view
+    view.navigationDelegate = loading
     view.loadHTMLString("<meta charset=utf-8><body style='font:20px/1.6 Georgia;padding:30px'>\(page.joined())", baseURL: nil)
     window.makeFirstResponder(view)
-    if let chosen {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { view.evaluateJavaScript("getSelection().selectAllChildren(document.getElementById('p\(chosen)'))") }
-    }
 default:
     let view = NSTextView(frame: CGRect(origin: .zero, size: size)), text = story.joined(separator: "\n\n")
     (view.string, view.font) = (text, .systemFont(ofSize: 20))
@@ -78,10 +91,6 @@ if let place = option("at")?.split(separator: ",").compactMap({ Double($0) }), p
     window.ignoresMouseEvents = false
 }
 window.orderBack(nil)
-// By then it is drawn, and its text is selected.
-DispatchQueue.main.asyncAfter(deadline: .now() + (words.first == "web" ? 1.5 : 0.7)) {
-    print(getpid())
-    fflush(stdout)
-}
+if words.first != "web" { DispatchQueue.main.async { ready() } }
 DispatchQueue.main.asyncAfter(deadline: .now() + 300) { exit(0) }
 app.run()

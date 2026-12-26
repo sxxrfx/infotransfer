@@ -26,4 +26,4 @@ Preconditions:
 ## Gotchas
 
 - The voice itself pauses a little at a full stop. Compare two settings instead of measuring one.
-- That the samples in between are zero is checked by `paragraphs_are_separated_by_real_silence` in `src/reader/tests.rs`.
+- That the samples in between are zero is checked by `paragraphs_are_apart_as_long_as_the_user_wants` in `src/tests/reading.rs`.

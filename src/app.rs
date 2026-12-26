@@ -16,6 +16,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 /// Everything that only the main thread may touch.
 pub struct App {
@@ -85,7 +86,9 @@ pub fn run() -> i32 {
     let is_on = |name| var_os(name).is_some_and(|v| v == "1");
     let inside = crate::inside("Resources");
     let voice = if fs::exists(inside.join("words.bin")).unwrap_or(false) { inside } else { PathBuf::from("data") };
-    let options = Options { folder, voice, first_version: first_version(), silent: is_on("INFOTRANSFER_SILENT") };
+    // Tests do not wait as long as a user should be able to.
+    let rest = var_os("INFOTRANSFER_REST").and_then(|v| v.to_str()?.parse().ok()).unwrap_or(20);
+    let options = Options { folder, voice, first_version: first_version(), silent: is_on("INFOTRANSFER_SILENT"), rest: Duration::from_secs(rest) };
     let core = CORE.get_or_init(|| Arc::new(Core::new(options, Arc::new(changed)))).clone();
     mac::set_patience(0.25);
     let mut new = App {

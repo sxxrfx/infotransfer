@@ -91,3 +91,33 @@ On 26 December, in the order they were found:
 | A word with a dash is a command | macOS gives an app that it opens no words at all, seen with a small app that writes them down; `--login` is still asked first | `a_word_with_a_dash_never_opens_the_app`, and `cli-help` |
 | The toolbar in the first launch | it is empty, and only that window has it | the buttons pressed again on the new build |
 | A window program that hangs is replaced | the voice never waits for it | `a_hanging_window_program_holds_nothing_up` |
+
+## New tests, not finished
+
+On 27 December 2026, on branch `v2`. Everything above was checked with the old tests. This is where the new ones stand.
+
+| What | State |
+| --- | --- |
+| The core on a pretend Mac, `src/tests` | 110 of 110 pass. They run for 2 to 4 seconds, without the build |
+| Text and time, `heart` | 16 of 16 pass |
+| The windows from the inside, `tests/windows` | 25 of 25 pass |
+| The built app on the real Mac, `tests/app.py` | **not proven**: it has not passed yet. The screen was locked, and macOS then shows no app's text or controls |
+
+The old set took 443 seconds with nothing changed and 497 seconds from nothing, on a busy computer. There is no
+number for the whole new set, because it has not run as a whole.
+
+The new tests found eight faults, and all are repaired: half of the taken keys reached the app in front; words in a drawn
+box never lit up; a setting could get lost when the app was quit right after the welcome; a sound output that died twice
+in one reading was given up on; each empty paragraph added a pause; a waiting tap could start the speech again after a
+pause; "Remove" kept a word whose spelling was being typed; "Start with" was cut off in the welcome.
+
+**Left to do, in this order:**
+
+1. Run `in-front -- python3 tests/app.py` with the screen unlocked, and repair what fails. Look whether its extra
+   display, "Agent Desktop", is gone afterwards: once it stayed after its program had ended, while the screen was locked.
+2. Compare what it proves with the 25 features of `drive.py`. Only when nothing is missing, remove `drive.py prove` and `tests/app.rs`.
+3. Write the list of promises, `docs/PROMISES.md`, which `tests/app.py` already looks for.
+4. One command for all tests, `./check`, that runs the parts at the same time and skips what has not changed.
+5. Plant at most 20 faults and see that the new tests find each that the old ones find.
+6. A small GitHub workflow with the tests that need no screen.
+7. Measure the new set: from nothing, with nothing changed, after a small change, and on GitHub.

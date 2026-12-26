@@ -66,7 +66,7 @@ for guard in $guards; do
 done
 
 cd "$here/../../.." || exit 2
-for test in in_any_order a_text_that_was_prepared a_pause_meant_for nothing_on_its_way an_output_that_never_starts reading_is_never_claimed a_stop_beats of_copies_that; do
+for test in the_rules_hold_for_anyone a_tap_is_ready_before a_tap_that_pauses_before stop_is_silent_at_once an_output_that_never_starts it_never_says_reading a_stop_beats of_copies_that; do
     cargo test --quiet --lib "$test" > "$out/test.txt" 2>&1
     if grep -q " 1 passed" "$out/test.txt"; then
         echo "passes  $test"

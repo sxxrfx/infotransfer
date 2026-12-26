@@ -150,6 +150,8 @@ pub struct Options {
     pub first_version: Option<PathBuf>,
     /// For tests: no sound output is opened, or only the Mac's own at volume zero.
     pub silent: bool,
+    /// How long the voice stays in memory after a reading.
+    pub rest: Duration,
 }
 
 impl Core {
@@ -167,7 +169,7 @@ impl Core {
             output,
             queue,
             settings.clone(),
-            Timing::default(),
+            Timing { start: Duration::from_secs(5), patience: Duration::from_millis(1200), rest: options.rest, notice: Duration::from_secs(6) },
             {
                 let changed = changed.clone();
                 move || changed()

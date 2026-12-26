@@ -108,18 +108,12 @@ pub struct Timing {
     pub notice: Duration,
 }
 
-impl Default for Timing {
-    fn default() -> Self {
-        Timing { start: Duration::from_secs(5), patience: Duration::from_millis(1200), rest: Duration::from_secs(20), notice: Duration::from_secs(6) }
-    }
-}
-
 pub struct Reader {
     orders: Sender<Order>,
     picture: Arc<Mutex<Picture>>,
     queue: Arc<Queue>,
     settings: Arc<Mutex<Settings>>,
-    timing: Timing,
+    pub timing: Timing,
     thread: Option<JoinHandle<()>>,
 }
 
