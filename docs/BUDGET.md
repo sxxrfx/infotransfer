@@ -10,12 +10,12 @@ The aim was ten times better than the old app. Both ran on the same MacBook Air 
 | Start to ready | 478 ms | 60 ms | 47 ms | 10x |
 | Key release to first sound | 175 ms | 16 ms | 14.8 ms | 12x |
 | of that, ours | | | 0.5 ms | |
-| Lines of code | 17,133 | 1,706 | 13,181 | 1.3x |
+| Lines of code | 17,133 | 1,713 | 13,819 | 1.2x |
 
-**The lines missed their aim by far.** The app itself went from 12,514 lines to 9,146, tools from 3,245 to 595, and
-tests from 1,374 to 3,440. Four parts that the old app took from libraries are ours now, and their lines were not in the
+**The lines missed their aim by far.** The app itself went from 12,514 lines to 9,534, tools from 3,245 to 597, and
+tests from 1,374 to 3,688. Four parts that the old app took from libraries are ours now, and their lines were not in the
 old count: the voice, the pronunciation, the sound output and the calls to macOS. The split into two programs and
-the checks added about 4,500 lines to the first version of the new app.
+the checks added about 4,500 lines to the first version of the new app, and the new look, the silent tests and the last fixes 600 more.
 
 ## How it was measured
 
@@ -28,7 +28,8 @@ the checks added about 4,500 lines to the first version of the new app.
 | First sound, old | 41 | 134 to 200 ms | 1 |
 | First sound, new | 40 | 14.7 to 17.9 ms | 0 |
 
-- **Memory** is what `footprint` shows 12 seconds after the start. The old app sometimes showed 126 MB and
+- **Memory** is what `footprint` shows 12 seconds after the start, for the new app in a hidden copy that knows the sound output
+  and does not take the key. The old app sometimes showed 126 MB and
   sometimes 196. The reason is not known.
 - **Start** ends when the app has answered its first question and can hear the key. The key itself works after
   27 ms. This was at night, on a quiet Mac. The very first start after a build takes about 350 ms, because macOS
@@ -44,9 +45,29 @@ the checks added about 4,500 lines to the first version of the new app.
   git ls-files '*.rs' '*.swift' '*.m' '*.c' '*.py' '*.sh' '*.tla' | xargs cat | wc -l
   ```
 
+### Again with the new look
+
+The numbers above were taken at night, start and memory at commit `cf4cd2e` and the first sound at `a15af8b`. The build with the new look was measured in the afternoon, when the Mac
+was never quiet (a load of 7 to 10), so its start is slower for both apps:
+
+| | Old | New | Runs each |
+|---|---|---|---|
+| Start to ready | 550 ms (516 to 685) | 71 ms (63 to 112) | 5 |
+| Start, hidden copy | | 32 ms (29 to 43); at night 33 ms | 5 |
+| Memory while waiting, the new one hidden | 198 MB (195 to 200) | 2.9 MB (2.8 to 2.9) | 5 |
+
+- **Memory** is lower than the 3.9 MB above because hidden copies no longer look for a sound output. The app you use does.
+- **First sound** was not measured again on the speakers, because tests may no longer open them. The code for the
+  output is the same. Our own part in a silent copy was 0.5 to 5.3 ms in 40 taps: the 0.5 ms from above, and up to 5 ms because
+  the silent output takes sound in steps of 5 ms.
+- **The first tap after a start** needs 1 to 6 ms of ours when the key is held for 90 ms, as a finger does. When it is let go at once,
+  which only a program can do, it is 33 to 38 ms.
+- **Motion costs nothing that can be measured.** From a command to the first sound 25 ms with it and 27 ms without, 16 runs each. While it
+  reads, the core takes 0.5 % and the bar 0.7 % of one processor core, with motion and without.
+
 ### On a busy Mac
 
-The aim for the start holds only while the Mac has time for it. In the morning, at a load
+The aim for the start holds only while the Mac has time for it. In the morning of 26 December, at a load
 of 20 to 29 on 10 cores, both apps were timed again in turn:
 
 | | Old | New |
