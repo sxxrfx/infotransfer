@@ -93,6 +93,34 @@ What takes Escape and the arrows is made right after, about 13 ms later, before 
 **`cua-driver` is not inside the app.** Its 56 MB are six times the app. `drive on` starts the
 copy installed on this Mac.
 
+**Full colour for a first launch and a result, a calm panel beside your work.** The first launch and the end of its practice are
+the only moments when InfoTransfer has the whole attention, so only they get coloured tiles and large type. The bar, the marks
+and the settings are a dark or light panel with one accent.
+
+**One colour, one meaning.** Indigo is InfoTransfer, lime is what is heard, and the pink petals are Sakura and carry nothing
+that has to be read. In the settings the words that can be changed are underlined as well as coloured. The accent
+is indigo in light and lilac in dark, because indigo on black cannot be read (1.8 to 1).
+
+**The marks are a middle violet, laid thinly over the text.** They sit on pages whose colours nobody knows. At 42 %, black text on
+white and white text on black both keep a contrast of about 8.5 to 1. Lime, the colour for what is heard, would leave 5.9.
+
+**A practice ends with what was measured.** The tile that comes up shows the time from letting go of the key to the first sound and how long
+Heart took for each word. The core measured both while it read. If the Mac was busy, the number is a bad one, and it is shown all the same.
+
+**Motion once, and never while reading.** A step of the first launch comes in the first time it is seen. The bar, the marks and
+the settings are used many times a day and are simply there. The moving picture plays twice and rests; under the result it is gone.
+With "Reduce motion" in macOS nothing moves.
+
+**An empty toolbar in the first launch.** The picture lies 8 points inside the window. Without a toolbar macOS puts the window's three buttons
+across its corner.
+
+**The reading knows where its text ends.** The end used to be sent to the window's picture of the reading. A short text that was finished
+while the key was still down then never ended: the bar said "Reading" for ever, with nothing left to say. Now the reading itself keeps its end,
+and a pause or "go on" that was meant for the one before is ignored until the key is up.
+
+**Tests make no sound at all.** With `INFOTRANSFER_SILENT=1` the core counts its samples in the rhythm of a real output and drops them. Playing
+at volume zero, as the tests did before, still opens the Mac's sound output.
+
 **Left out on purpose:** updater and any network code, volume, a choice of voices, a pause
 between sentences, automatic scrolling, a menu, an Edit menu (macOS adds 40 MB of writing tools
 to an app that has one).

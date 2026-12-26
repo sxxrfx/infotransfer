@@ -10,7 +10,8 @@
    If it isn't there, `sh app/build.sh` makes it in about a minute.
 3. Its window takes you through three steps. macOS asks once whether InfoTransfer 2 may use
    Accessibility; that is how it sees the text you select.
-4. Select text in any app, or just point at a paragraph, and **tap right Option**.
+4. The last step is a sentence to try it on. When it has been read, you see how long the first sound took.
+5. Select text in any app, or just point at a paragraph, and **tap right Option**.
 
 | While it reads | |
 |---|---|
@@ -48,6 +49,6 @@ python3 .claude/skills/verify-infotransfer/drive.py prove       # every feature,
 sh .claude/skills/verify-order-of-events/check.sh               # Escape always silences it, in every order of events
 ```
 
-All of them run hidden and silent, on made-up pages, and leave the mouse and your own copy alone. For half
+All of them run hidden, open no sound output, use made-up pages, and leave the mouse and your own copy alone. For half
 a second one step takes the real keys, to see that macOS gives them back.
 [What was checked last](VERIFIED.md).
