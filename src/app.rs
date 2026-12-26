@@ -120,6 +120,7 @@ pub fn run() -> i32 {
         } else if !allowed && !unseen {
             app.tell(eyes::NO_TEXT_PERMISSION);
         }
+        app.ask_again();
         app.refresh();
         app.core.reader.warm();
     });
@@ -173,9 +174,20 @@ impl App {
         }
         if before.0 != self.may_see_text {
             self.watch();
+            self.ask_again();
         }
         if before != (self.may_see_text, self.may_see_screen) {
             self.refresh();
+        }
+    }
+
+    /// A busy macOS can say no for a minute although the user has said yes, and it does not announce that it was wrong.
+    fn ask_again(&self) {
+        if !self.may_see_text {
+            after(3.0, |app| {
+                app.permission();
+                app.ask_again();
+            });
         }
     }
 

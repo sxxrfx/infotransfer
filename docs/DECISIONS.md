@@ -70,6 +70,10 @@ it, because without that it got 38 % wrong on a screen without Retina.
 macOS gives nobody else a picture while a program that took one is still running, so a helper that stayed to prepare the
 model would block the next box. The picture goes through memory and is never written to the disk.
 
+**Asking for the permission again.** macOS can say for a minute that InfoTransfer may not see text, although the user
+allowed it. It happened while macOS made its list of apps again, which it also does after an update. It does not
+announce that it was wrong, so without the answer yes the app asks again every 3 seconds. Before, the key stayed dead until the app was opened anew.
+
 **System keys only while they mean something.** Escape and the arrows belong to InfoTransfer
 only while it reads or the key is held.
 

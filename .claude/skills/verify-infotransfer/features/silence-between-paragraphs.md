@@ -19,7 +19,7 @@ Preconditions:
 
 - `$D start` has printed the state of a copy that waits.
 
-- **Read two paragraphs.** Run `$D it set silence=1.5` and `$D it read $'Warm week.\n\nUnfortunately cold nights.'`. The time from the word `week` to the word `Unfortunately` in `state` is 1.5 s longer than with `silence=0`.
+- **Read two paragraphs.** Run `$D it set silence=1.5` and `$D it read $'Warm afternoons.\n\nUnfortunately cold nights.'`. The time from the word `afternoons` to the word `Unfortunately` in `state` is 1.5 s longer than with `silence=0`.
 - **The slider.** Run `$D it show settings` and `$D click Wait`. `$D controls` lists an `AXSlider`.
 - **All of it.** Run `$D prove silence-between-paragraphs`. The log and the pictures are in `target/proof/silence-between-paragraphs`.
 

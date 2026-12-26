@@ -543,3 +543,28 @@ fn a_text_that_is_too_long_is_called_too_long() {
     let closed = Copy::command(Path::new(APP), Path::new("target/t/too-long")).args(["read", "hello"]).output().unwrap().stdout;
     assert_eq!(serde_json::from_slice::<Value>(&closed).unwrap()["error"], "InfoTransfer is not open");
 }
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
+fn a_permission_that_macos_denies_for_a_moment_comes_back() {
+    let folder = PathBuf::from("target/t/denied");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("settings.json"), welcomed().to_string()).unwrap();
+    // Answers in the place of macOS: no, as long as there is a file called `no`.
+    let answers = r#"
+        #include <unistd.h>
+        unsigned char AXIsProcessTrusted(void);
+        static unsigned char answer(void) { return access("target/t/denied/no", F_OK) != 0; }
+        __attribute__((used, section("__DATA,__interpose"))) static void *both[] = { answer, AXIsProcessTrusted };
+    "#;
+    fs::write(folder.join("macos.c"), answers).unwrap();
+    fs::write(folder.join("no"), "").unwrap();
+    shell("cc -dynamiclib -framework ApplicationServices -o target/t/denied/macos.dylib target/t/denied/macos.c");
+    let library = fs::canonicalize(folder.join("macos.dylib")).unwrap();
+    let app = Copy::command(Path::new(APP), &folder).env("DYLD_INSERT_LIBRARIES", library).stdout(Stdio::null()).spawn().unwrap();
+    let copy = Copy { folder, app, program: APP.into() };
+    copy.until("macOS says no", |state| state["may_see_text"] == false);
+    fs::remove_file(copy.folder.join("no")).unwrap();
+    copy.until("it asked again", |state| state["may_see_text"] == true);
+}
