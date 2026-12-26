@@ -1,6 +1,6 @@
 # What was checked
 
-Commit `5e1cf31`, the release build, on 26 December 2026, on a MacBook Air M4 with macOS 27.4.
+Commit `b90b95f`, the release build, on 26 December 2026, on a MacBook Air M4 with macOS 27.4.
 
 ## Every feature, in the built app
 
@@ -68,6 +68,7 @@ On 26 December, in the order they were found:
   were taken without the frame of the window; now they are taken with it.
 - Scrolling any window while a picture was being read cost the picture its marks. The last run of the driver showed it, most likely because
   someone used the Mac meanwhile. Now only the window with the picture counts.
+- The voice was missing in the repository, so nobody else could build the app. It is there now, and a fresh clone was built from it.
 - `--help` in a terminal opened the app. Now any word after the program's name is a command, and `--help` and `-h` mean `help`.
 
 ## What the last fixes could have broken
