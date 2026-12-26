@@ -102,7 +102,7 @@ that has to be read. In the settings the words that can be changed are underline
 is indigo in light and lilac in dark, because indigo on black cannot be read (1.8 to 1).
 
 **The marks are a middle violet, laid thinly over the text.** They sit on pages whose colours nobody knows. At 42 %, black text on
-white and white text on black both keep a contrast of about 8.5 to 1. Lime, the colour for what is heard, would leave 5.9.
+white and white text on black both keep a contrast of 7.3 to 1. Lime, the colour for what is heard, would leave 5.5.
 
 **A practice ends with what was measured.** The tile that comes up shows the time from letting go of the key to the first sound and how long
 Heart took for each word. The core measured both while it read. If the Mac was busy, the number is a bad one, and it is shown all the same.
