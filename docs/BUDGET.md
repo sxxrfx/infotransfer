@@ -6,7 +6,7 @@ The aim was ten times better than the old app. Both ran on the same MacBook Air 
 | | Old | Aim | New | Better |
 |---|---|---|---|---|
 | Installed size | 96 MB | 9.6 MB | 9.4 MB | 10x |
-| Memory while waiting | 196 MB | 19.8 MB | 3.9 MB | 50x |
+| Memory while waiting | 196 MB | 19.8 MB | 4.1 MB | 48x |
 | Start to ready | 478 ms | 60 ms | 47 ms | 10x |
 | Key release to first sound | 175 ms | 16 ms | 14.8 ms | 12x |
 | of that, ours | | | 0.5 ms | |
@@ -22,14 +22,14 @@ the checks added about 4,500 lines to the first version of the new app, and the 
 | | Runs | Range | Failed |
 |---|---|---|---|
 | Memory, old | 5 | 126 to 205 MB | 0 |
-| Memory, new | 5 | 3.9 to 4.0 MB | 0 |
+| Memory, new | 5 | 4.1 MB each time | 0 |
 | Start, old | 15 | 439 to 1,370 ms | 0 |
 | Start, new | 15 | 42 to 60 ms | 0 |
 | First sound, old | 41 | 134 to 200 ms | 1 |
 | First sound, new | 40 | 14.7 to 17.9 ms | 0 |
 
-- **Memory** is what `footprint` shows 12 seconds after the start, for the new app in a hidden copy that knows the sound output
-  and does not take the key. The old app sometimes showed 126 MB and
+- **Memory** is what `footprint` shows 12 seconds after the start. The new app had taken the key and asked for the sound output,
+  as it does for a user, and nobody touched the Mac meanwhile. The old app sometimes showed 126 MB and
   sometimes 196. The reason is not known.
 - **Start** ends when the app has answered its first question and can hear the key. The key itself works after
   27 ms. This was at night, on a quiet Mac. The very first start after a build takes about 350 ms, because macOS
@@ -47,16 +47,16 @@ the checks added about 4,500 lines to the first version of the new app, and the 
 
 ### Again with the new look
 
-The numbers above were taken at night, start and memory at commit `cf4cd2e` and the first sound at `a15af8b`. The build with the new look was measured in the afternoon, when the Mac
-was never quiet (a load of 7 to 10), so its start is slower for both apps:
+The start and the first sound above were timed at night, at the commits `cf4cd2e` and `a15af8b`. The build with the new look was measured in the afternoon, when the Mac
+was never quiet (a load of 7 to 10), so both apps start slower:
 
 | | Old | New | Runs each |
 |---|---|---|---|
 | Start to ready | 550 ms (516 to 685) | 71 ms (63 to 112) | 5 |
 | Start, hidden copy | | 32 ms (29 to 43); at night 33 ms | 5 |
-| Memory while waiting, the new one hidden | 198 MB (195 to 200) | 2.9 MB (2.8 to 2.9) | 5 |
+| Memory while waiting | 198 MB (195 to 200) | 4.1 MB | 5 |
 
-- **Memory** is lower than the 3.9 MB above because hidden copies no longer look for a sound output. The app you use does.
+- **Memory** was 3.9 MB in earlier versions of this file. Those were hidden copies, which do not take the key.
 - **First sound** was not measured again on the speakers, because tests may no longer open them. The code for the
   output is the same. Our own part in a silent copy was 0.5 to 5.3 ms in 40 taps: the 0.5 ms from above, and up to 5 ms because
   the silent output takes sound in steps of 5 ms.
@@ -81,7 +81,7 @@ The two slowest first sounds of the new app, 85 and 105 ms, were each the first 
 
 - **Size.** The voice is 6.9 of the 9.4 MB. Its numbers already take one byte each and are compressed.
 - **Memory.** A C program that only listens for a key and knows the sound output takes 2.7 MB. The core
-  is 1.2 MB above that.
+  is 1.4 MB above that.
 - **Start.** The same C program needs 30 ms. macOS takes 10 ms to say whether the app may see text, 11 ms for
   the first contact with the window server and 9 to 13 ms for each of the two key taps. The first two now happen at once,
   and the second tap is made after the start.
@@ -92,11 +92,12 @@ The two slowest first sounds of the new app, 85 and 105 ms, were each the first 
 
 ## When something is on the screen
 
-The windows are a program of their own, and it runs only while there is something to show.
+The windows are a program of their own, and it runs only while there is something to show. Except for the first row these
+are hidden copies; the key and the sound output of a real one add 1.2 MB to the core.
 
 | | The core | The windows |
 |---|---|---|
-| Waiting | 3.9 MB | not running |
+| Waiting | 4.1 MB | not running |
 | Waiting, after something was read | 6.3 MB | not running |
 | Reading | 43 MB | 19 MB |
 | Settings open | 4 MB | 20 to 25 MB |

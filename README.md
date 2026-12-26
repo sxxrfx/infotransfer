@@ -12,7 +12,7 @@ better by listening.
 - **Grow and shrink.** From one word to the whole page without selecting again.
 - **Pictures too.** Hold the key and draw a box around text that cannot be selected.
 - **Teach it words.** Say how a name should sound, and it stays that way.
-- **Small.** 9.4 MB on disk, and 4 to 7 MB of memory while it waits.
+- **Small.** 9.4 MB on disk, and 4 to 8 MB of memory while it waits.
 
 It needs a Mac with Apple silicon and macOS 14 or later. It reads English.
 
