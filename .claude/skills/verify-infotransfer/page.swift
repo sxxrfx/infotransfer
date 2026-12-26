@@ -74,6 +74,8 @@ default:
 if let place = option("at")?.split(separator: ",").compactMap({ Double($0) }), place.count == 2 {
     window.alphaValue = 1
     window.setFrameOrigin(CGPoint(x: place[0], y: NSScreen.screens[0].frame.height - place[1] - size.height))
+    // The user's pointer is never on the display that this page is on.
+    window.ignoresMouseEvents = false
 }
 window.orderBack(nil)
 // By then it is drawn, and its text is selected.

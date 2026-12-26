@@ -40,6 +40,8 @@ pub struct Hands {
     pub drawing: bool,
     /// A picture is being read, which takes a moment.
     pub looking: bool,
+    /// The user scrolled meanwhile, so its letters are no longer where they were.
+    pub lost: bool,
     /// A command is finding its text, which can take a moment too.
     asking: bool,
     /// What is being read, and where its letters are.
@@ -328,7 +330,7 @@ impl App {
     /// Reads from a picture, and says so while it takes.
     fn look(&mut self, nothing: &'static str, find: impl FnOnce() -> Result<Option<Found>, &'static str> + Send + 'static) {
         let number = self.hands.request;
-        self.hands.looking = true;
+        (self.hands.looking, self.hands.lost) = (true, false);
         EYES.run(move || {
             let result = find();
             later(move |app| {
@@ -341,6 +343,9 @@ impl App {
                     Ok(Some(found)) => app.read(Arc::new(found), None, false),
                     Ok(None) => app.tell(nothing),
                     Err(refusal) => app.tell(refusal),
+                }
+                if app.hands.lost {
+                    app.hands.reading = None;
                 }
                 app.refresh();
             });

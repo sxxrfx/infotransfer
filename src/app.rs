@@ -206,6 +206,7 @@ impl App {
         CLOSING.store(true, SeqCst);
         self.drive(false).ok();
         self.face.all().for_each(mac::end);
+        self.core.reader.close();
         std::process::exit(0);
     }
 

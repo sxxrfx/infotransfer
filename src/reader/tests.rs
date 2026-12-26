@@ -130,6 +130,24 @@ fn a_reading_starts_moves_through_its_words_and_ends() {
 }
 
 #[test]
+fn closing_ends_the_sound_and_does_not_wait_for_one_that_hangs() {
+    let b = bench(0);
+    b.reader.say(LINE).unwrap();
+    b.wait_for(Status::Reading);
+    b.reader.close();
+    let heard = lock(&b.heard).len();
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(lock(&b.heard).len(), heard);
+
+    let b = bench(0);
+    b.hangs.store(true, SeqCst);
+    b.reader.say(LINE).unwrap();
+    let start = Instant::now();
+    b.reader.close();
+    assert!(start.elapsed() < Duration::from_millis(1500));
+}
+
+#[test]
 fn reading_is_never_claimed_without_sound() {
     let b = bench(0);
     b.dead.store(true, SeqCst);

@@ -15,9 +15,10 @@ enum Stage {
         // Letting go of the key leaves a box that is being drawn; Escape ends that too.
         if state.holding, !before.holding { Veil.shared.show() } else if !state.holding, !state.drawing { Veil.shared.hide() }
 
-        let picture = state.busy && state.picture
+        let picture = state.looking || state.busy && state.picture
         if picture, scrolls == nil {
-            scrolls = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { _ in Core.run("lose") }
+            // Over another window it moves something else. Of another app's event the place is one on the screen.
+            scrolls = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { if Marks.shared.isOn(windowAt: $0.locationInWindow) { Core.run("lose") } }
         } else if !picture {
             scrolls.map(NSEvent.removeMonitor)
             scrolls = nil

@@ -74,6 +74,15 @@ model would block the next box. The picture goes through memory and is never wri
 allowed it. It happened while macOS made its list of apps again, which it also does after an update. It does not
 announce that it was wrong, so without the answer yes the app asks again every 3 seconds. Before, the key stayed dead until the app was opened anew.
 
+**Closing the sound before the end.** macOS normally ends the sound of a program that ends. On 26 December its sound service
+stopped doing so, for its own player too. The sound of 40 ended test copies ran on, took more than four processor cores and
+kept the Mac awake until the service was started anew. So quitting now closes the sound output first and waits up to a second for
+it. After a crash nothing can do that.
+
+**Scrolling and the marks in a picture.** The letters of a picture have no link to the app they came from, so the marks go when the text may
+have moved. That is when the window with the text is scrolled, or any window while the picture is still being read. Scrolling
+somewhere else leaves the marks where they are.
+
 **System keys only while they mean something.** Escape and the arrows belong to InfoTransfer
 only while it reads or the key is held.
 

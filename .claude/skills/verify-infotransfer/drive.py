@@ -291,7 +291,7 @@ def point_at_a_paragraph(copy):
 def words_light_up(copy):
     copy.open()
     # At 1.5 times the speed "at" lasts 60 ms, and a busy Mac can take longer to say which word it is.
-    copy.it("set", "speed=0.5")
+    copy.it("set", "speed=0.75")
     page = copy.page("web", "select=1")
     copy.it("key", "tap", f"pid={page}")
     copy.until("it reads", lambda s: s["status"] == "reading")
@@ -591,7 +591,7 @@ def settings(copy):
         copy.picture(f"settings-{name}", "settings")
         copy.proves(f"settings-{name}", True, f"{word}, then {choice}: {name} is {value}")
     # A slow sample is still being read when a busy Mac has found the button again.
-    copy.it("set", "speed=0.5")
+    copy.it("set", "speed=0.75")
     copy.click("Hear a sample")
     copy.until("the sample is read", lambda s: s["status"] == "reading")
     copy.click("Stop the sample")

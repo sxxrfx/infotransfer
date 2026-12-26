@@ -218,11 +218,20 @@ final class Marks: NSView {
     private lazy var panel = Floating(self)
     private var screen: NSScreen?
     private let word = CALayer(), piece = CALayer()
+    private var middle = CGPoint.zero
     private(set) var isShowing = false
     override var isFlipped: Bool { true }
 
+    /// Before the first mark it can be any window.
+    func isOn(windowAt place: CGPoint) -> Bool {
+        let window = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
+        return !isShowing || window(place) == window(middle)
+    }
+
     func show(word box: CGRect, in boxes: [CGRect]?) {
-        let middle = flip(box), screen = Floating.screen(at: CGPoint(x: middle.midX, y: middle.midY))
+        let onScreen = flip(box)
+        middle = CGPoint(x: onScreen.midX, y: onScreen.midY)
+        let screen = Floating.screen(at: middle)
         if layer == nil {
             wantsLayer = true
             layer?.isGeometryFlipped = true

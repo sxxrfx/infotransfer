@@ -169,6 +169,7 @@ fn heard(line: &str) {
         Some("drew") => later(move |app| app.drew(serde_json::from_value(said["box"].clone()).ok())),
         // The letters of a picture do not move along when the user scrolls.
         Some("lose") => later(|app| {
+            app.hands.lost = app.hands.looking;
             app.hands.reading = None;
             app.refresh();
         }),

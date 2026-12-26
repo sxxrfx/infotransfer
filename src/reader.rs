@@ -321,6 +321,16 @@ impl Reader {
             awake: picture.awake,
         }
     }
+
+    /// Ends the sound before the app ends, because macOS can keep the sound output of an ended program running.
+    /// An output that hangs is waited for one second.
+    pub fn close(&self) {
+        self.order(Order::Quit);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(1) && self.thread.as_ref().is_some_and(|thread| !thread.is_finished()) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
 }
 
 impl Drop for Reader {

@@ -118,7 +118,13 @@ impl Copy {
 impl Drop for Copy {
     fn drop(&mut self) {
         let _ = self.program().arg("quit").output();
-        sleep(Duration::from_millis(300));
+        // Killed before it has closed its sound, it would leave that running in macOS.
+        for _ in 0..200 {
+            if self.app.try_wait().is_ok_and(|ended| ended.is_some()) {
+                break;
+            }
+            sleep(Duration::from_millis(10));
+        }
         let _ = self.app.kill();
         let _ = self.app.wait();
     }
@@ -448,6 +454,38 @@ fn the_answer_to_a_picture_does_not_wait_for_what_the_helper_does_next() {
     let ready = copy.folder.join("ready");
     assert!(!ready.exists());
     copy.within(6.0, "the helper has finished", |_| ready.exists());
+}
+
+#[test]
+#[ignore = "needs the built app: sh app/build.sh"]
+fn a_picture_that_was_scrolled_meanwhile_is_read_without_marks() {
+    let stand_in = r#"exec 3<&0; cat <&3 > "$INFOTRANSFER_HOME/told" & exec cat <> "$INFOTRANSFER_HOME/says""#;
+    let copy = Copy::start_with("scrolled", welcomed(), Some(("Helpers/InfoTransfer", stand_in)));
+    let text = "Cherry trees are in flower again.";
+    let words = json!([{ "from": 0, "length": 6, "place": [[100, 100], [40, 20]] }, { "from": 7, "length": 5, "place": [[145, 100], [40, 20]] }]);
+    let seen = json!([{ "text": text, "frame": [[100, 100], [200, 20]], "last": [[100, 100], [200, 20]], "words": words, "isHead": false }]);
+    let sight = copy.folder.join("It.app/Contents/MacOS/Sight");
+    fs::remove_file(&sight).unwrap();
+    fs::write(&sight, format!("#!/bin/sh\nsleep 3; echo '{seen}'\n")).unwrap();
+    shell(&format!("chmod +x {}", sight.display()));
+    let marks = |has_scrolled| {
+        let told = || fs::read_to_string(copy.folder.join("told")).unwrap_or_default().matches("\"mark\":{").count();
+        let before = told();
+        copy.run(&["key", "down", &format!("pid={}", copy.app.id())]);
+        copy.until("the hint is up", |s| s["holding"] == true);
+        copy.window_says(&json!({ "do": "drawing" }));
+        copy.window_says(&json!({ "do": "drew", "box": [[100, 100], [200, 20]] }));
+        copy.run(&["key", "up"]);
+        copy.until("the box is looked at", |s| s["looking"] == true);
+        if has_scrolled {
+            copy.window_says(&json!({ "do": "lose" }));
+        }
+        assert_eq!(copy.run(&["wait", "for=reading", "seconds=5"])["text"], text);
+        copy.run(&["wait", "for=idle", "seconds=10"]);
+        told() - before
+    };
+    let (still, scrolled) = (marks(false), marks(true));
+    assert!(still > 0 && scrolled == 0, "{still} marks, and {scrolled} after scrolling");
 }
 
 /// On a full disk macOS throws away what it prepared, and preparing it again can take a minute.
