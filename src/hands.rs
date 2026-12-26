@@ -40,7 +40,9 @@ pub struct Hands {
     pub drawing: bool,
     /// A picture is being read, which takes a moment.
     pub looking: bool,
-    /// The user scrolled meanwhile, so its letters are no longer where they were.
+    /// Where that picture is.
+    pub place: Point,
+    /// The user scrolled it meanwhile, so its letters are no longer where they were.
     pub lost: bool,
     /// A command is finding its text, which can take a moment too.
     asking: bool,
@@ -250,7 +252,8 @@ impl App {
             _ if self.hands.named => self.tell(NOTHING),
             _ => {
                 let (exactly, own) = (self.core.settings().begin == Size::Sentence, self.face.app);
-                self.look(NOTHING, move || sight::page(mac::pointer(), None, exactly, own));
+                let place = mac::pointer();
+                self.look(place, NOTHING, move || sight::page(place, None, exactly, own));
             }
         }
         self.refresh();
@@ -328,9 +331,9 @@ impl App {
     }
 
     /// Reads from a picture, and says so while it takes.
-    fn look(&mut self, nothing: &'static str, find: impl FnOnce() -> Result<Option<Found>, &'static str> + Send + 'static) {
+    fn look(&mut self, place: Point, nothing: &'static str, find: impl FnOnce() -> Result<Option<Found>, &'static str> + Send + 'static) {
         let number = self.hands.request;
-        (self.hands.looking, self.hands.lost) = (true, false);
+        (self.hands.looking, self.hands.place, self.hands.lost) = (true, place, false);
         EYES.run(move || {
             let result = find();
             later(move |app| {
@@ -367,7 +370,7 @@ impl App {
         self.hands.used = true;
         self.hands.request = self.core.reader.begin();
         let own = self.face.app;
-        self.look(EMPTY_BOX, move || sight::read(area, None, 0, own));
+        self.look(area.middle(), EMPTY_BOX, move || sight::read(area, None, 0, own));
         self.refresh();
     }
 }
@@ -386,6 +389,6 @@ fn find(app: i32, place: Option<Point>, size: Size) -> Result<Option<Found>, &'s
 fn practice(own: i32) -> Option<Found> {
     let answer = face::ask(json!({ "do": "practice" })).ok()?;
     let mut found = Found::still(vec![serde_json::from_value(answer["sentence"].clone()).ok()?], own)?;
-    (found.at, found.picture) = (answer["whole"].as_bool()?.then_some(0), false);
+    (found.at, found.picture) = (answer["whole"].as_bool()?.then_some(0), None);
     Some(found)
 }

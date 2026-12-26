@@ -477,6 +477,7 @@ fn a_picture_that_was_scrolled_meanwhile_is_read_without_marks() {
         copy.window_says(&json!({ "do": "drew", "box": [[100, 100], [200, 20]] }));
         copy.run(&["key", "up"]);
         copy.until("the box is looked at", |s| s["looking"] == true);
+        copy.within(2.0, "the window program knows where the picture is", |_| fs::read_to_string(copy.folder.join("told")).unwrap_or_default().contains("\"picture\":[200.0,110.0]"));
         if has_scrolled {
             copy.window_says(&json!({ "do": "lose" }));
         }

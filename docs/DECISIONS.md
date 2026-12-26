@@ -80,7 +80,7 @@ kept the Mac awake until the service was started anew. So quitting now closes th
 it. After a crash nothing can do that.
 
 **Scrolling and the marks in a picture.** The letters of a picture have no link to the app they came from, so the marks go when the text may
-have moved. That is when the window with the text is scrolled, or any window while the picture is still being read. Scrolling
+have moved. That is when the window with the text is scrolled, also while the picture is still being read. Scrolling
 somewhere else leaves the marks where they are.
 
 **System keys only while they mean something.** Escape and the arrows belong to InfoTransfer

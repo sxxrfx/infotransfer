@@ -31,7 +31,8 @@ pub struct Found {
     pub whole: bool,
     /// The part of the window that shows the text; the rest is scrolled away.
     view: Option<Ref>,
-    pub picture: bool,
+    /// A place in the picture that the text was read from.
+    pub picture: Option<Point>,
 }
 
 /// A paragraph, and where it is.
@@ -129,9 +130,10 @@ impl Found {
 
     /// Text that was seen, with the place of every word.
     pub fn still(seen: Vec<Still>, app: i32) -> Option<Self> {
+        let picture = seen.first().map(|s| s.frame.middle());
         let parts = seen.into_iter().map(|s| Found::new(s.text.encode_utf16().collect(), app, s.is_head, Place::Still(s)));
         let mut found = Found::join(parts.collect())?;
-        (found.whole, found.picture) = (true, true);
+        (found.whole, found.picture) = (true, picture);
         Some(found)
     }
 
@@ -409,7 +411,7 @@ fn editor(element: &Ref, node: &Node, app: i32, at: usize) -> Option<Found> {
             blocks.push(Block { letters: letters.clone(), head: false, place: Place::Letters(element.clone(), letters) });
         }
     }
-    Some(Found { text, blocks, app, at: Some(at), whole: true, view: view_around(element), picture: false })
+    Some(Found { text, blocks, app, at: Some(at), whole: true, view: view_around(element), picture: None })
 }
 
 /// The nearest part of a window that scrolls, or that holds a web page.

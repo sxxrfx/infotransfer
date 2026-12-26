@@ -226,10 +226,15 @@ final class Marks: NSView {
     private(set) var isShowing = false
     override var isFlipped: Bool { true }
 
-    /// Before the first mark it can be any window.
+    /// Whether the window at a place is the one with the picture that is being read.
     func isOn(windowAt place: CGPoint) -> Bool {
-        let window = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
-        return !isShowing || window(place) == window(middle)
+        func window(_ place: CGPoint) -> Int {
+            var number = 0
+            repeat { number = NSWindow.windowNumber(at: place, belowWindowWithWindowNumber: number) } while NSApp.window(withWindowNumber: number) != nil
+            return number
+        }
+        let start = Core.state.picture.map { flip(CGRect(origin: $0, size: .zero)).origin }
+        return window(place) == window(isShowing ? middle : start ?? middle)
     }
 
     func show(word box: CGRect, in boxes: [CGRect]?) {

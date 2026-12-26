@@ -150,7 +150,7 @@ impl App {
             "resting": self.is_resting(),
             "in_place": self.is_in_place(),
             "practised": practised,
-            "picture": hands.reading.as_ref().is_some_and(|r| r.picture),
+            "picture": if hands.looking { Some(hands.place) } else { hands.reading.as_ref().and_then(|r| r.picture) },
         });
         if let (Value::Object(state), Value::Object(more)) = (&mut state, more) {
             state.extend(more);

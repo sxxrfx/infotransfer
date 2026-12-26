@@ -66,6 +66,8 @@ On 26 December, in the order they were found:
   late could let prepared sound out after Escape.
 - The window's three buttons lay across the corner of the picture in the first launch. No picture showed it, because they
   were taken without the frame of the window; now they are taken with it.
+- Scrolling any window while a picture was being read cost the picture its marks. The last run of the driver showed it, most likely because
+  someone used the Mac meanwhile. Now only the window with the picture counts.
 
 ## What the last fixes could have broken
 
@@ -83,5 +85,6 @@ On 26 December, in the order they were found:
 | Silent copies count their sound | they ask for as many samples at the same times as a speaker, through the same code | `src/player.rs`, and macOS's list of open sound outputs during the tests |
 | The new look | layout, names and keys of all controls stay; colours and sizes changed | every feature driven again, and all windows looked at in four sizes, dark and light, with very long names |
 | Entrances in the first launch | the real text and numbers are there from the first frame, for VoiceOver and commands | `first-launch`, and reading timed with and without motion |
+| The window with the picture is known from the moment the box is drawn | before, any window counted; now fewer scrolls take the marks away, and those over the picture still do | `a_picture_that_was_scrolled_meanwhile_is_read_without_marks`, and the question put for places in and beside the picture's window on two displays |
 | The toolbar in the first launch | it is empty, and only that window has it | the buttons pressed again on the new build |
 | A window program that hangs is replaced | the voice never waits for it | `a_hanging_window_program_holds_nothing_up` |

@@ -26,7 +26,8 @@ enum Core {
         var holding = false, drawing = false, looking = false, resting = false
         /// The words light up in the app they came from.
         var inPlace = false
-        var picture = false
+        /// A place in the picture that is being read.
+        var picture: CGPoint?
         /// How the practice sentence went, for a moment after its end.
         var practised: Practised?
         var busy: Bool { status != "idle" }
