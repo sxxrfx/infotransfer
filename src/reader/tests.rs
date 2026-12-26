@@ -15,7 +15,8 @@ impl Speaker for Talker {
         let mut at = part.start16;
         for word in text[part.range.clone()].split(' ') {
             if word.is_ascii() && !word.is_empty() {
-                words.push((words.len() * WORD, at..at + word.len()));
+                let start = words.len() * WORD;
+                words.push((start..start + WORD, at..at + word.len()));
             }
             at += word.len() + 1;
         }
@@ -127,6 +128,20 @@ fn a_reading_starts_moves_through_its_words_and_ends() {
     }
     b.wait_for(Status::Idle);
     assert_eq!(b.reader.snapshot().passage, None);
+}
+
+#[test]
+fn an_ended_reading_still_knows_its_words_and_how_long_each_was() {
+    let b = bench(0);
+    b.reader.say("alpha beta gamma").unwrap();
+    b.wait_for(Status::Idle);
+    let long = Duration::from_millis(50);
+    assert_eq!(b.reader.said(), [(0..5, long), (6..10, long), (11..16, long)]);
+    b.reader.say(&"word ".repeat(100)).unwrap();
+    b.wait_for(Status::Reading);
+    assert_eq!(b.reader.said().first(), Some(&(0..4, long)), "only the newest reading counts");
+    b.wait_for(Status::Idle);
+    assert_eq!(b.reader.said().len(), SAID);
 }
 
 #[test]
@@ -382,6 +397,29 @@ fn prepared_sound_waits_for_the_key_and_then_starts_at_once() {
 }
 
 #[test]
+fn a_text_that_was_prepared_to_its_end_still_ends() {
+    let b = bench(0);
+    b.reader.prepare(Passage::all("alpha beta gamma"), 0);
+    std::thread::sleep(Duration::from_millis(60));
+    b.reader.say("alpha beta gamma").unwrap();
+    b.wait_for(Status::Reading);
+    b.wait_for(Status::Idle);
+}
+
+#[test]
+fn a_pause_meant_for_the_reading_before_does_not_hold_a_prepared_one() {
+    let b = bench(40);
+    b.reader.prepare(Passage::all(LINE), 0);
+    // The voice is still busy with that when all of these arrive.
+    std::thread::sleep(Duration::from_millis(10));
+    b.reader.say(LINE).unwrap();
+    b.reader.pause();
+    b.reader.say(LINE).unwrap();
+    b.wait("the second word", |s| s.word == Some(4..7));
+    b.wait_for(Status::Idle);
+}
+
+#[test]
 fn sound_that_was_only_prepared_leaves_the_last_place_alone() {
     let b = bench(0);
     b.reader.say("alpha beta gamma").unwrap();
@@ -508,7 +546,7 @@ fn hurried_user(seed: u64) {
                 silent = None;
             }
             "speed" => b.reader.set(Settings { speed: 1.0 + below(10) as f32 / 10.0, ..Settings::default() }),
-            "prepare" => b.reader.prepare(passage(14), 0),
+            "prepare" => b.reader.prepare(passage([3, 14][below(2) as usize]), 0),
             "dead" => b.dead.store(below(2) == 0, SeqCst),
             "refuse" => b.refuse.store(below(3) as usize, SeqCst),
             "hang" => b.hangs.store(below(3) == 0, SeqCst),
@@ -529,6 +567,7 @@ fn hurried_user(seed: u64) {
     b.wait(&format!("sound, or no more talk of it; seed {seed}, {done:?}"), |now| {
         matches!(now.status, Status::Idle | Status::Paused) || lock(&b.heard).iter().skip(from).any(|v| *v != 0.0)
     });
+    b.wait(&format!("the end; seed {seed}, {done:?}"), |now| matches!(now.status, Status::Idle | Status::Paused));
 }
 
 #[test]

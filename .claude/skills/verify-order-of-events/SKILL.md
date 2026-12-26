@@ -14,8 +14,8 @@ Tests reach this badly: five threads take part (the main thread, the voice threa
 ## Run it
 
 ```sh
-sh .claude/skills/verify-order-of-events/check.sh      # half a minute
-sh .claude/skills/verify-order-of-events/check.sh 5    # one more thing done by the user, some minutes
+sh .claude/skills/verify-order-of-events/check.sh      # a minute and a half
+sh .claude/skills/verify-order-of-events/check.sh 5    # one more thing done by the user, ten minutes or more
 ```
 
 It needs Java and TLC 1.7.4 in `~/.cache/tla/tla2tools-1.7.4.jar`, or anywhere else with `TLA_JAR=<path>`. It is `tla2tools.jar` of [release 1.7.4](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4), SHA-256 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`.
@@ -25,7 +25,7 @@ The command does four things:
 1. It lists what changed in the covered files since the sync commit.
 2. It checks two TLA+ models in every order of steps: `Reading.tla` for the key, the voice, the sound output and the window program, and `Copies.tla` for opening the app more than once.
 3. It turns off one guard after the other. Each time a promise has to break. A guard that nothing misses is reported as `WRONG`.
-4. It runs six tests of the real code. `in_any_order_a_stop_is_silent_and_a_reading_is_heard` lets 96 hurried users press things in random orders while the sound output dies, refuses and hangs.
+4. It runs eight tests of the real code. `in_any_order_a_stop_is_silent_and_a_reading_is_heard` lets 96 hurried users press things in random orders while the sound output dies, refuses and hangs.
 
 Read every result with the `/statechart` skill of pstack. It turns a counterexample into its shortest path in plain words, and a passing model into a chart.
 
@@ -34,8 +34,9 @@ Read every result with the `/statechart` skill of pstack. It turns a counterexam
 | File | Functions | In the model |
 | --- | --- | --- |
 | `src/reader.rs` | `read_since`, `pause`, `resume`, `stop` | `StartReading`, `Pause`, `Resume`, `Escape`: one step each, because each holds the lock of `Picture` and sends its order before it lets go |
-| `src/reader.rs` | `obey`, `begin`, `speak`, `let_out`, `start_output`, `take_back`, `watch`, `end`, `fail` | `Take`, `Begin`, `FirstWords`, `MoreWords`, `Gate`, `Starts`, `GivesUpStarting`, `LostComesBack`, `NoSound`, `Finished`, `Rests`, `End` |
-| `src/player.rs` | `hold`, `clear`, `fill` | `hold` and `sound`; `Audible` is what `fill` lets through |
+| `src/reader.rs` | `prepare` | `KeyDown`: the text under the key is made into sound before the key comes up |
+| `src/reader.rs` | `obey`, `begin`, `speak`, `let_out`, `start_output`, `take_back`, `watch`, `end`, `fail` | `Take`, `Begin`, `FirstWords`, `MoreWords`, `Gate`, `Starts`, `GivesUpStarting`, `LostComesBack`, `NoSound`, `Finished`, `HeldTooLong`, `Rests`, `End` |
+| `src/player.rs` | `hold`, `clear`, `fill` | `hold` and `sound`; `Audible` is what `fill` lets through, and `RunsOut` is when it has taken all of it |
 | `src/hands.rs` | `up`, `act`, `read` | `Tap`, `SeenSomethingElse`, `SeenNothingNew` |
 | `src/hands.rs` | `ask`, `asked`, `answer`, `look`, `drew` | `SlowWish`, `SlowFound`, `SlowNothing`, `PointerDown`, `PointerUp`: what was copied, a place, a picture or a box takes a moment to find |
 | `src/command.rs` | `read`, `resize`, `pause` | `ReadCommand`, `More`, `PauseCommand` |
@@ -56,6 +57,9 @@ Sync commit: `cf4cd2e` (the models described the code at this commit)
 | `StartHasLimit` | `reader.rs` `start_output` | The Mac's sound system hangs, and the app says "Starting" for ever. |
 | `WishesNumbered` | `hands.rs` `asked` | "Read what I copied" waits for the window program, the user presses Escape, and then the copied text is read. |
 | `EscapeEndsBox` | `hands.rs` `drew` | The user gives up a box with Escape, lets go of the pointer, and the box is read. |
+| `EndIsItsOwn` | `reader.rs` `Session` | The key goes down, a short text is made into sound to its end, and the key comes up. Asking for the text forgets where that sound ends, so the bar says "Reading" for ever. |
+| `PrepareInTime` | `reader.rs` `Order::Prepare` | The voice thread is late, and prepares a text after the reading was asked for. After 4 seconds it takes the reading for a forgotten one and says that it is idle, while it speaks. |
+| `PreparedIsApart` | `reader.rs` `Order::Pause`, `Order::Resume` | "Read", "go on" and Escape arrive while a text is being prepared. The late "go on" lets the prepared text out after Escape. A late "pause" keeps the next reading from ever ending. |
 | `HasLock` | `line.rs` `open` | Two copies that are opened at once both run. |
 
 ## After a change

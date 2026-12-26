@@ -21,8 +21,25 @@ model() {
 sed "s/MaxActs = .*/MaxActs = ${1:-4}/" Reading.cfg > "$out/Reading.cfg"
 cp Copies.cfg "$out/Copies.cfg"
 model Reading Reading &
+reading=$!
 model Copies Copies &
-wait
+copies=$!
+
+# Three things done by the user are enough to break a promise without a guard. Four at a time, to leave the Mac some room.
+guards="$(sed -n 's/^  \([A-Z][A-Za-z]*\) = TRUE$/\1/p' Reading.cfg Copies.cfg)"
+turn_off() {
+    for guard in "$@"; do
+        spec=$(grep -l "$guard = TRUE" Reading.cfg Copies.cfg)
+        sed "s/$guard = TRUE/$guard = FALSE/;s/MaxActs = .*/MaxActs = 3/" "$spec" > "$out/$guard.cfg"
+        model "$guard" "${spec%.cfg}"
+    done
+}
+others=""
+for lane in 0 1 2; do
+    turn_off $(echo "$guards" | awk "NR % 3 == $lane") &
+    others="$others $!"
+done
+wait $reading $copies
 for name in Reading Copies; do
     if grep -q "No error has been found" "$out/$name.txt"; then
         echo "holds   $name, $(sed -n 's/.*generated, \(.*\) distinct states found, 0.*/\1/p' "$out/$name.txt" | tail -1) states"
@@ -32,13 +49,7 @@ for name in Reading Copies; do
         echo "BROKEN  $name: $(grep -m1 "^Error" "$out/$name.txt") All of it is in ${TMPDIR:-/tmp}/$name.txt"
     fi
 done
-guards="$(sed -n 's/^  \([A-Z][A-Za-z]*\) = TRUE$/\1/p' Reading.cfg Copies.cfg)"
-for guard in $guards; do
-    spec=$(grep -l "$guard = TRUE" Reading.cfg Copies.cfg)
-    sed "s/$guard = TRUE/$guard = FALSE/" "$spec" > "$out/$guard.cfg"
-    model "$guard" "${spec%.cfg}" &
-done
-wait
+wait $others
 for guard in $guards; do
     found=$(grep -m1 -E "Invariant .* is violated|Temporal properties were violated" "$out/$guard.txt")
     if [ -n "$found" ]; then
@@ -55,7 +66,7 @@ for guard in $guards; do
 done
 
 cd "$here/../../.." || exit 2
-for test in in_any_order nothing_on_its_way an_output_that_never_starts reading_is_never_claimed a_stop_beats of_copies_that; do
+for test in in_any_order a_text_that_was_prepared a_pause_meant_for nothing_on_its_way an_output_that_never_starts reading_is_never_claimed a_stop_beats of_copies_that; do
     cargo test --quiet --lib "$test" > "$out/test.txt" 2>&1
     if grep -q " 1 passed" "$out/test.txt"; then
         echo "passes  $test"

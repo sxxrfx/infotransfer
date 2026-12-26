@@ -13,8 +13,8 @@ use std::{fs, io};
 
 pub struct Spoken {
     pub samples: Vec<f32>,
-    /// Where each word starts in `samples`, and its letters in the text.
-    pub words: Vec<(usize, Range<usize>)>,
+    /// Where each word is in `samples`, and its letters in the text.
+    pub words: Vec<(Range<usize>, Range<usize>)>,
 }
 
 pub trait Speaker: Send {
@@ -137,7 +137,7 @@ impl Speaker for Heart {
                 })
                 .collect();
             let place = |sound: usize| starts.get(sound).map_or(0, |s| s.saturating_sub(from)).min(samples.len());
-            let words = piece.words.iter().map(|w| (place(w.sounds.start), w.letters.clone())).collect();
+            let words = piece.words.iter().map(|w| (place(w.sounds.start)..place(w.sounds.end), w.letters.clone())).collect();
             out.push(Spoken { samples, words });
         }
         Ok(out)

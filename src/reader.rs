@@ -50,9 +50,9 @@ struct Picture {
     paused: bool,
     /// The sample at which this reading began.
     start: u64,
-    /// The last sample, once everything is written.
-    end: Option<u64>,
     marks: VecDeque<(u64, Range<usize>)>,
+    /// The first words of this reading, and for how many samples each is heard.
+    said: Vec<(Range<usize>, usize)>,
     delay: u64,
     notice: Option<(String, Instant)>,
     /// Counts captures and stops, so that late results can be recognised.
@@ -125,6 +125,9 @@ pub struct Reader {
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// How many words of a reading keep their length.
+const SAID: usize = 40;
 
 /// The longest text, in bytes. That is more than a day of listening.
 pub const TOO_LONG: usize = 2_000_000;
@@ -232,7 +235,6 @@ impl Reader {
         picture.passage = Some(passage.clone());
         (picture.at, picture.page) = (from, Some(passage.text.clone()));
         picture.start = u64::MAX;
-        picture.end = None;
         picture.first_sound = None;
         self.order(Order::Read(passage, from, asked, picture.turn));
         Ok(picture.turn)
@@ -296,6 +298,12 @@ impl Reader {
         }
     }
 
+    /// The first words of the last reading, by their letters in its page, and how long each was heard.
+    pub fn said(&self) -> Vec<(Range<usize>, Duration)> {
+        let length = |samples: usize| Duration::from_secs_f64(samples as f64 / RATE as f64);
+        lock(&self.picture).said.iter().map(|(letters, samples)| (letters.clone(), length(*samples))).collect()
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let mut picture = lock(&self.picture);
         if picture.notice.as_ref().is_some_and(|(_, since)| since.elapsed() > self.timing.notice) {
@@ -354,7 +362,8 @@ struct Session {
     /// Prepared, waiting for the key to come up.
     held: Option<Instant>,
     paused: bool,
-    ended: bool,
+    /// The last sample, once everything is written.
+    end: Option<u64>,
 }
 
 type Started = (Box<dyn Output>, Result<(), String>);
@@ -413,8 +422,11 @@ impl Worker {
             Order::Warm => self.output.iter_mut().for_each(|output| output.warm()),
             Order::Wake => self.wake(),
             Order::Prepare(passage, from) => {
-                if self.session.is_none() {
-                    self.turn = lock(&self.picture).turn;
+                let picture = lock(&self.picture);
+                let is_quiet = self.session.is_none() && picture.passage.is_none();
+                self.turn = if is_quiet { picture.turn } else { self.turn };
+                drop(picture);
+                if is_quiet {
                     self.begin(passage, from, Some(Instant::now()));
                 }
             }
@@ -449,6 +461,8 @@ impl Worker {
                     _ => self.begin(passage, from, None),
                 }
             }
+            // What is only prepared waits for the key; these were meant for a reading before it.
+            Order::Pause | Order::Resume if self.session.as_ref().is_some_and(|s| s.held.is_some()) => {}
             Order::Pause => {
                 if let Some(session) = &mut self.session {
                     session.paused = true;
@@ -506,6 +520,7 @@ impl Worker {
         if !self.running {
             self.queue.settle();
         }
+        lock(&self.picture).said.clear();
         let parts = passage.parts(0);
         let next = parts.iter().rposition(|p| p.start16 <= from).unwrap_or(0);
         self.session = Some(Session {
@@ -517,7 +532,7 @@ impl Worker {
             said_anything: false,
             held,
             paused: false,
-            ended: false,
+            end: None,
         });
         self.retried = false;
         self.publish_start();
@@ -539,11 +554,11 @@ impl Worker {
         let mut picture = lock(&self.picture);
         (picture.at, picture.page) = (start(picture.at), Some(passage.text.clone()));
         let Some(session) = &mut self.session else { return };
-        for (_, letters) in &mut picture.marks {
+        let Picture { marks, said, .. } = &mut *picture;
+        for letters in marks.iter_mut().map(|m| &mut m.1).chain(said.iter_mut().map(|s| &mut s.0)) {
             *letters = start(letters.start)..end(letters.end);
         }
         picture.passage = Some(passage.clone());
-        picture.end = None;
 
         let last = session.next.checked_sub(1).and_then(|i| session.parts.get(i));
         let said = last.map_or(start(session.from), |p| end(p.start16 + length16(&session.passage.text[p.range.clone()])));
@@ -555,7 +570,7 @@ impl Worker {
             session.waiting.extend(silence(before.gap, &settings));
         }
         session.parts = passage.parts(from);
-        (session.next, session.from, session.ended, session.passage) = (0, said, false, passage);
+        (session.next, session.from, session.end, session.passage) = (0, said, None, passage);
     }
 
     fn publish_start(&self) {
@@ -564,7 +579,6 @@ impl Worker {
         let start = self.queue.taken();
         picture.marks.retain(|(at, _)| *at >= start);
         picture.start = start;
-        picture.end = None;
     }
 
     /// Starts the output, and does something else while it starts. The Mac's
@@ -616,7 +630,7 @@ impl Worker {
     fn wants_to_speak(&self) -> bool {
         self.session.as_ref().is_some_and(|s| {
             let enough = s.held.is_some() && s.said_anything || s.paused && !self.awake;
-            !s.ended && !enough && s.waiting.len() < RATE && self.queue.room() > 0
+            s.end.is_none() && !enough && s.waiting.len() < RATE && self.queue.room() > 0
         })
     }
 
@@ -637,14 +651,16 @@ impl Worker {
                 if session.from > part.start16 {
                     let keep = piece.words.iter().position(|(_, letters)| letters.end > session.from);
                     let Some(keep) = keep else { continue };
-                    cut = piece.words[keep].0;
+                    cut = piece.words[keep].0.start;
                     piece.words.drain(..keep);
                     piece.samples.drain(..cut);
                     let ramp = (RATE / 200).min(piece.samples.len());
                     piece.samples[..ramp].iter_mut().enumerate().for_each(|(i, v)| *v *= i as f32 / ramp as f32);
                 }
                 let base = self.queue.written() + session.waiting.len() as u64;
-                picture.marks.extend(piece.words.into_iter().map(|(at, letters)| (base + (at - cut) as u64, letters)));
+                let room = SAID.saturating_sub(picture.said.len());
+                picture.said.extend(piece.words.iter().take(room).map(|(at, letters)| (letters.clone(), at.len())));
+                picture.marks.extend(piece.words.into_iter().map(|(at, letters)| (base + (at.start - cut) as u64, letters)));
                 session.waiting.extend(piece.samples);
                 session.said_anything = true;
             }
@@ -659,12 +675,11 @@ impl Worker {
                 break;
             }
         }
-        if session.next >= session.parts.len() && session.waiting.is_empty() && !session.ended {
-            session.ended = true;
+        if session.next >= session.parts.len() && session.waiting.is_empty() && session.end.is_none() {
             if !session.said_anything {
                 return self.fail("Heart can only read English, and found none here.");
             }
-            lock(&self.picture).end = Some(self.queue.written());
+            session.end = Some(self.queue.written());
         }
     }
 
@@ -691,6 +706,7 @@ impl Worker {
             self.rest();
             return;
         }
+        let end = session.end;
         if let Some(First { at, ahead }) = self.queue.first() {
             let mut picture = lock(&self.picture);
             if let Some(asked) = picture.asked.take() {
@@ -708,23 +724,23 @@ impl Worker {
             self.start_output(|_| {});
         }
         let taken = self.queue.taken();
-        let finished = {
-            let mut picture = lock(&self.picture);
-            let heard = taken.saturating_sub(picture.delay);
-            while picture.marks.get(1).is_some_and(|(at, _)| *at <= heard) {
-                picture.marks.pop_front();
-            }
-            picture.end.is_some_and(|end| heard >= end || taken >= end && picture.delay == 0)
-        };
-        // Extra silence flows until the last sample has left the speakers.
+        let mut picture = lock(&self.picture);
+        let heard = taken.saturating_sub(picture.delay);
+        while picture.marks.get(1).is_some_and(|(at, _)| *at <= heard) {
+            picture.marks.pop_front();
+        }
+        let all_taken = end.is_some_and(|end| taken >= end);
+        let finished = all_taken && (picture.delay == 0 || end.is_some_and(|end| heard >= end));
+        if all_taken {
+            // Extra silence flows until the last sample has left the speakers.
+            picture.delay = picture.delay.saturating_sub(RATE as u64 / 66);
+        }
+        drop(picture);
         if finished {
             self.last_use = Instant::now();
             self.end(self.turn);
             (self.changed)();
-        } else if lock(&self.picture).end.is_some_and(|end| taken >= end) {
-            let delay = lock(&self.picture).delay;
-            lock(&self.picture).delay = delay.saturating_sub(RATE as u64 / 66);
-        } else if self.alive.1.elapsed() > if self.running { self.timing.patience } else { self.timing.patience / 4 } {
+        } else if !all_taken && self.alive.1.elapsed() > if self.running { self.timing.patience } else { self.timing.patience / 4 } {
             if self.retried {
                 self.stop_output();
                 self.fail("No sound is coming out. Check the sound output in Control Center, then try again.");
@@ -762,7 +778,6 @@ impl Worker {
             picture.at = word.start;
         }
         picture.marks.clear();
-        picture.end = None;
         picture.asked = None;
         // `paused` stays: a pause just before the end still counts if the reading grows.
         if picture.turn == turn {
