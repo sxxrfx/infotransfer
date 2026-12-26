@@ -235,6 +235,42 @@ pub trait Output: Send {
     }
 }
 
+/// For tests: takes the sound at the pace of a real output and plays it nowhere.
+/// Every sound output that is opened costs the whole Mac memory.
+#[derive(Default)]
+pub struct Nowhere(Option<Arc<AtomicBool>>);
+
+impl Output for Nowhere {
+    fn start(&mut self, queue: &Arc<Queue>) -> Result<(), String> {
+        self.stop();
+        let (on, queue, start) = (Arc::new(AtomicBool::new(true)), queue.clone(), Instant::now());
+        self.0 = Some(on.clone());
+        std::thread::spawn(move || {
+            let (mut out, plain, mut taken) = ([0.0; RATE / 200], Stretch::new(RATE), 0);
+            while on.load(Acquire) {
+                while taken < (start.elapsed().as_secs_f64() * RATE as f64) as usize {
+                    queue.fill(&mut out, &plain, Duration::ZERO);
+                    taken += out.len();
+                }
+                std::thread::sleep(Duration::from_millis(4));
+            }
+        });
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        if let Some(on) = self.0.take() {
+            on.store(false, Release);
+        }
+    }
+}
+
+impl Drop for Nowhere {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 #[repr(C)]
 struct Buffer {
     channels: u32,
@@ -290,10 +326,14 @@ fn rate(device: u32) -> f64 {
     unsafe { values::<f64, 1>(device, b"nsrt", b"glob").0[0] }
 }
 
+/// For measuring: the Mac's own speakers, whatever is chosen.
+pub fn wants_own() -> bool {
+    std::env::var_os("INFOTRANSFER_OWN_SPEAKERS").is_some()
+}
+
 /// The output that the user chose.
 fn chosen() -> u32 {
-    // For measuring: the Mac's own speakers, whatever is chosen.
-    if std::env::var_os("INFOTRANSFER_OWN_SPEAKERS").is_some() {
+    if wants_own() {
         // SAFETY: a list of 32-bit numbers.
         let (all, count) = unsafe { values::<u32, 32>(1, b"dev#", b"glob") };
         let own = |device: &&u32| number(**device, b"tran", b"glob") == code(b"bltn") && number(**device, b"stm#", b"outp") != 0;
@@ -426,6 +466,23 @@ mod tests {
 
     fn plain() -> Stretch {
         Stretch::new(RATE)
+    }
+
+    #[test]
+    fn the_output_that_plays_nowhere_takes_sound_as_fast_as_a_real_one_until_it_is_stopped() {
+        let queue = Arc::new(Queue::new(false));
+        queue.write(&vec![0.5; RATE]);
+        queue.hold(false);
+        let (mut output, start) = (Nowhere::default(), Instant::now());
+        output.start(&queue).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let (taken, most) = (queue.taken() as usize, start.elapsed().as_secs_f64() * RATE as f64 + RATE as f64 / 100.0);
+        assert!(taken > RATE / 10 && (taken as f64) < most, "{taken} samples");
+        drop(output);
+        std::thread::sleep(Duration::from_millis(20));
+        let taken = queue.taken();
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(queue.taken(), taken);
     }
 
     #[test]

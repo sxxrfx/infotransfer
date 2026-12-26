@@ -1,6 +1,6 @@
 # Settings
 
-One window with one sentence. Each pink word is a setting; choosing it shows its control. Everything counts at once and stays after a restart.
+One window with one sentence. Each underlined word is a setting; choosing it shows its control. Everything counts at once and stays after a restart.
 
 ## Sub-features
 
@@ -30,5 +30,5 @@ Preconditions:
 
 ## Gotchas
 
-- `$D click` takes the start of a name. The pink words have names such as `Reading key: right Option`.
+- `$D click` takes the start of a name. The underlined words have names such as `Reading key: right Option`.
 - Speed, silence, own words, login and the menu bar have files of their own here.

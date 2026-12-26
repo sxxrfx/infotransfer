@@ -20,7 +20,7 @@ $D stop                            # ends it
 
 The copy is ready when `start` has printed `"ok": true`. It needs no other data: its folder is made new each time, in `target/proof/by-hand/home`.
 
-A hidden copy differs from the user's in five things, all set by `INFOTRANSFER_UNSEEN` and `INFOTRANSFER_SILENT`: its windows are transparent, its volume is zero, it takes no keys from the Mac, its picture in the menu bar has no width, and it has a clipboard of its own. The rest is the same code. Only `escape-real` opens a copy that takes the real keys, for half a second and without its window program. `drive.py` runs four copies side by side, each in its own folder.
+A hidden copy differs from the user's in five things, all set by `INFOTRANSFER_UNSEEN` and `INFOTRANSFER_SILENT`: its windows are transparent, it opens no sound output and lets the sound pass at the pace of a real one, it takes no keys from the Mac, its picture in the menu bar has no width, and it has a clipboard of its own. The rest is the same code. Only `escape-real` opens a copy that takes the real keys, for half a second and without its window program. `drive.py` runs four copies side by side, each in its own folder.
 
 ## Doctor
 
@@ -57,7 +57,7 @@ $D it screenshot path=$PWD/target/proof/bar.png window=bar look=dark
 - `target/proof/results.json` has the result of every sub-feature, and the commit and time of the build.
 - A proof goes the user's way: the key, a control, or a command that the user has too. It shows the step and what came of it. Look at the pictures; that a file exists proves nothing.
 - `not driven` is not `proven`. The reasons are in `OPEN` in `drive.py`. `src/reader/tests.rs` and `tests/app.rs` cover some of them, which is worth saying, but is not the same.
-- The sound is made and handed to the Mac at volume zero. Nobody has heard it. Whether the reading is good to listen to needs a person.
+- The sound is made and counted, and played nowhere: every sound output that is opened costs the whole Mac memory. Whether the Mac's own output plays it, and whether the reading is good to listen to, needs a person.
 
 ## Cleanup
 

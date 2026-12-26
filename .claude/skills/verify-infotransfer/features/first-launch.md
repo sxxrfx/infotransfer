@@ -22,7 +22,7 @@ Preconditions:
 - `$D start '{}'` has opened a copy with nothing in its folder but empty settings, so it is new.
 
 - **Look.** `state` has `window` `welcome` and `step` 1.
-- **Go on.** Run `$D click Continue`. `step` is 2. The pink words work as in the settings.
+- **Go on.** Run `$D click Continue`. `step` is 2. The underlined words work as in the settings.
 - **Practise.** Run `$D click Continue` and `$D it key tap pid=<window_pid of state>`. The practice sentence is read and marked.
 - **Finish.** Run `$D click Done`. `settings.welcomed` is `true`.
 - **All of it.** Run `$D prove first-launch`. The log and the pictures are in `target/proof/first-launch`.

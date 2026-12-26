@@ -7,7 +7,7 @@ Every feature a user can reach has a file here. Read this page first, then the f
 ## Baseline preconditions
 
 - `$D doctor` says `ok` to everything.
-- The copy was started by `$D start` or `$D prove`. It is hidden, has its volume at zero, takes no keys from the Mac, and keeps its settings in `target/proof/<name>/home`.
+- The copy was started by `$D start` or `$D prove`. It is hidden, opens no sound output, takes no keys from the Mac, and keeps its settings in `target/proof/<name>/home`.
 - Never drive a copy that you did not start. The user may have one open.
 
 ## Driving conventions

@@ -40,7 +40,7 @@ class Copy:
         self.folder = PROOF / name
         self.home = self.folder / "home"
         self.proven, self.pages, self.core, self.driving = [], [], None, False
-        self.env = {**os.environ, "INFOTRANSFER_HOME": "home", "INFOTRANSFER_UNSEEN": "1", "INFOTRANSFER_SILENT": "1", "INFOTRANSFER_OWN_SPEAKERS": "1", **more}
+        self.env = {**os.environ, "INFOTRANSFER_HOME": "home", "INFOTRANSFER_UNSEEN": "1", "INFOTRANSFER_SILENT": "1", **more}
         if fresh:
             shutil.rmtree(self.folder, ignore_errors=True)
             self.home.mkdir(parents=True)
@@ -494,7 +494,7 @@ def silence_between_paragraphs(copy):
     copy.it("show", "settings")
     copy.click("Wait:")
     copy.picture("silence", "settings")
-    copy.proves("silence-setting", any(c["role"] == "AXSlider" for c in copy.controls()), "its slider is under the pink word in the settings")
+    copy.proves("silence-setting", any(c["role"] == "AXSlider" for c in copy.controls()), "its slider is under the underlined word in the settings")
 
 
 def draw_a_box(copy):
@@ -676,7 +676,7 @@ def first_launch(copy):
     copy.click("How much to read")
     copy.click("Sentence")
     copy.until("the sentence changed", lambda s: s["settings"]["begin"] == "sentence")
-    copy.proves("welcome-sentence", True, "a pink word in step 2 changes the setting")
+    copy.proves("welcome-sentence", True, "an underlined word in step 2 changes the setting")
     copy.click("Continue")
     window = copy.until("step 3", lambda s: s["step"] == 3)["window_pid"]
     copy.it("key", "tap", f"pid={window}")
@@ -847,7 +847,7 @@ def quit(copy):
 #: What this cannot show, and why. Everything else that features/ names has to be proven above.
 OPEN = {
     "key-real": "A real press of the key. The copies driven here take no keys from the Mac, or the user would lose theirs.",
-    "sound-ear": "That it sounds right to a person. The sound is made and handed to the Mac, with its volume at zero.",
+    "sound-ear": "That it sounds right to a person. The sound is made and counted, and played nowhere.",
     "pause-lock": "Pausing when the Mac sleeps or its screen locks. macOS tells all apps at once, and this must not lock the user's screen.",
     "login-change": "Turning it on. That would change the user's login items.",
     "menu-click": "Clicking the picture in the menu bar. The hidden copies keep it out of the user's menu bar.",

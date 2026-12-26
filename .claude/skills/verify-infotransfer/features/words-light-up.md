@@ -20,7 +20,7 @@ Preconditions:
 - `$D page web select=1` has printed the process number of a made-up page, `$P` below.
 
 - **Read.** Run `$D it key tap pid=$P`. `state` has `marked` `true` and the word being heard as `word`.
-- **See the marks.** Run `$D it screenshot path=$PWD/target/proof/marks.png window=marks`. The picture has the pink word and its frame.
+- **See the marks.** Run `$D it screenshot path=$PWD/target/proof/marks.png window=marks`. The picture has the word on its darker ground and the frame around the text.
 - **Wait for the end.** Run `$D it wait for=idle`. Then `marked` is `false`.
 - **All of it.** Run `$D prove words-light-up`. The log and the pictures are in `target/proof/words-light-up`.
 

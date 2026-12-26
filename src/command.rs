@@ -1,7 +1,7 @@
 //! The one set of commands. The windows, the key and the command line all use it.
 
 use crate::page::{Page, Passage, Size, byte_at, find_again};
-use crate::player::{Queue, Speakers};
+use crate::player::{Nowhere, Output, Queue, Speakers, wants_own};
 use crate::reader::{Reader, Status, Timing};
 use crate::settings::{SPEEDS, Settings, Store};
 use crate::speaker::Heart;
@@ -142,6 +142,7 @@ pub struct Options {
     pub voice: PathBuf,
     /// Settings of the first version, copied once when there are none yet.
     pub first_version: Option<PathBuf>,
+    /// For tests: no sound output is opened, or only the Mac's own at volume zero.
     pub silent: bool,
 }
 
@@ -154,9 +155,10 @@ impl Core {
             settings = old;
         }
         let queue = Arc::new(Queue::new(options.silent));
+        let output: Box<dyn Output> = if options.silent && !wants_own() { Box::<Nowhere>::default() } else { Box::<Speakers>::default() };
         let reader = Reader::new(
             Box::new(Heart::new(options.voice)),
-            Box::new(Speakers::default()),
+            output,
             queue,
             settings.clone(),
             Timing::default(),

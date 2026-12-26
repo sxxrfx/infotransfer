@@ -5,7 +5,7 @@ Between two paragraphs there is real silence, as long as the user wants it.
 ## Sub-features
 
 - `silence-length` is as long as the setting says.
-- `silence-setting` has a slider under its pink word in the settings.
+- `silence-setting` has a slider under its underlined word in the settings.
 
 ## How to get to it (user POV)
 
