@@ -41,7 +41,7 @@ final class Windows: NSObject, NSWindowDelegate {
             if name == "welcome" {
                 // An empty toolbar puts the window's own buttons on the picture instead of across its corner.
                 let toolbar = NSToolbar()
-                toolbar.allowsDisplayModeCustomization = false
+                if #available(macOS 15, *) { toolbar.allowsDisplayModeCustomization = false }
                 (window.toolbar, window.toolbarStyle) = (toolbar, .unified)
             }
             // For the colours of the screen itself macOS takes twice the memory.
