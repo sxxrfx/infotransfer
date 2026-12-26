@@ -1,8 +1,7 @@
 //! Turns one part of a text into finished sound, with the moment of every word.
 
-use crate::settings::Settings;
 use crate::sound::{Breath, Tone, audible, fade_edges};
-use crate::text::{Part, Reader};
+use crate::text::{Entry, Part, Reader};
 use crate::voice::{RATE, STEP, Voice, hurry};
 use crate::words::Words;
 use std::ffi::c_void;
@@ -17,8 +16,15 @@ pub struct Spoken {
     pub words: Vec<(Range<usize>, Range<usize>)>,
 }
 
+/// How the user wants it said.
+pub struct Way<'a> {
+    pub speed: f32,
+    pub softer: bool,
+    pub own_words: &'a [Entry],
+}
+
 pub trait Speaker: Send {
-    fn say(&mut self, text: &str, part: &Part, settings: &Settings) -> Result<Vec<Spoken>, String>;
+    fn say(&mut self, text: &str, part: &Part, way: &Way) -> Result<Vec<Spoken>, String>;
     /// Gives back memory until the next reading.
     fn rest(&mut self) {}
     /// Loads what the next reading needs.
@@ -109,23 +115,23 @@ impl Speaker for Heart {
         Ok(())
     }
 
-    fn say(&mut self, text: &str, part: &Part, settings: &Settings) -> Result<Vec<Spoken>, String> {
+    fn say(&mut self, text: &str, part: &Part, way: &Way) -> Result<Vec<Spoken>, String> {
         self.wake()?;
         let Some((voice, words)) = &self.awake else { return Ok(vec![]) };
-        if self.tone.as_ref().is_none_or(|(softer, _)| *softer != settings.softer) {
-            self.tone = Some((settings.softer, Tone::new(settings.softer)));
+        if self.tone.as_ref().is_none_or(|(softer, _)| *softer != way.softer) {
+            self.tone = Some((way.softer, Tone::new(way.softer)));
         }
         let mut out = Vec::new();
-        for piece in (Reader { words, own: &settings.own_words }).pieces(text, part) {
+        for piece in (Reader { words, own: way.own_words }).pieces(text, part) {
             let mut breath = Breath(0x5eed ^ (part.start16 as u64 + 1) << 20);
-            let mut speech = voice.speak(&piece.sounds, settings.speed, &mut |b| breath.fill(b));
+            let mut speech = voice.speak(&piece.sounds, way.speed, &mut |b| breath.fill(b));
             if let Some((_, tone)) = &mut self.tone {
                 tone.shape(&mut speech.samples);
             }
             let Some((first, last)) = audible(&speech.samples) else { continue };
             // A short natural breath stays at the end; longer quiet is ours to decide.
             let from = first.saturating_sub(RATE / 1000);
-            let to = (last + (RATE as f32 * 0.28 / settings.speed) as usize).min(speech.samples.len());
+            let to = (last + (RATE as f32 * 0.28 / way.speed) as usize).min(speech.samples.len());
             let mut samples = speech.samples[from..to].to_vec();
             fade_edges(&mut samples);
             let starts: Vec<usize> = speech

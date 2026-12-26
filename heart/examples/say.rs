@@ -1,9 +1,8 @@
 //! Speaks a text into a WAV file and times it: say "Hello there" out.wav
 
-use infotransfer::settings::Settings;
-use infotransfer::speaker::{Heart, Speaker};
-use infotransfer::text::split;
-use infotransfer::voice::RATE;
+use heart::speaker::{Heart, Speaker, Way};
+use heart::text::split;
+use heart::voice::RATE;
 use std::time::Instant;
 
 fn main() {
@@ -16,7 +15,7 @@ fn main() {
     let mut sound = Vec::new();
     for part in split(text) {
         let started = Instant::now();
-        let spoken = heart.say(text, &part, &Settings::default()).expect("speech");
+        let spoken = heart.say(text, &part, &Way { speed: 1.25, softer: true, own_words: &[] }).expect("speech");
         let took = started.elapsed().as_secs_f64() * 1e3;
         let seconds = spoken.iter().map(|s| s.samples.len()).sum::<usize>() as f32 / RATE as f32;
         println!("{seconds:.2} s of speech in {took:.1} ms: {}", &text[part.range]);

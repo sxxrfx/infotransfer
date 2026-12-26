@@ -9,8 +9,8 @@ enum Stage {
         let state = Core.state
         // The bar shows everything for a moment after a change, then only what is needed.
         if (state.status, state.size, state.reading, state.settings.speed) != (before.status, before.size, before.reading, before.settings.speed) {
-            wideUntil = CACurrentMediaTime() + 3.5
-            after(3.6, show)
+            wideUntil = Time.now() + 3.5
+            Time.after(3.6, show)
         }
         // Letting go of the key leaves a box that is being drawn; Escape ends that too.
         if state.holding, !before.holding { Veil.shared.show() } else if !state.holding, !state.drawing { Veil.shared.hide() }
@@ -41,7 +41,7 @@ enum Stage {
             view.now = state.busy ? state.status == "paused" ? .paused : .reading : .resting
             (view.sizes, view.size) = (state.sizes, state.size)
             view.hasLine = state.busy && !state.inPlace
-            view.isSmall = view.now == .reading && !view.isHolding && !Bar.shared.isHovered && CACurrentMediaTime() > wideUntil
+            view.isSmall = view.now == .reading && !view.isHolding && !Bar.shared.isHovered && Time.now() > wideUntil
         }
         Bar.shared.show(view)
     }

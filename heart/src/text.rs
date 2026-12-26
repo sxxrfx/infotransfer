@@ -871,4 +871,15 @@ fn fold(c: char, out: &mut String) {
 }
 
 #[cfg(test)]
-mod tests;
+impl Reader<'_> {
+    /// What is said, as words, without how each one sounds.
+    pub fn said(&self, text: &str) -> String {
+        let says = split(text).into_iter().flat_map(|part| self.tokens(&text[part.range], part.start16)).flat_map(|token| token.says);
+        says.map(|say| match say {
+            Say::Word(word) => word,
+            Say::Letters(letters) => letters.to_uppercase(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+    }
+}

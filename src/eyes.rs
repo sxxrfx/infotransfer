@@ -2,12 +2,13 @@
 //! It can be slow when another app is slow, so it never runs on the main thread.
 
 use crate::mac::{self, Point, Rect, Ref};
+use crate::world::{Instant, Mutex, Once, thread};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::ops::Range;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 /// Something the user should be told instead of silence.
 pub const NO_TEXT_PERMISSION: &str = "InfoTransfer needs your permission to see text.";
@@ -321,11 +322,11 @@ pub fn selection(app: i32) -> Result<Option<Found>, Refusal> {
     if focused.is_none() {
         // Apps built on Chromium stay silent until they are asked to speak. Some
         // say that they do not know this switch, and use it; those get one wait.
-        static ASKED: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
-        let is_new = ASKED.lock().is_ok_and(|mut asked| asked.insert(app));
+        static ASKED: Once<Arc<Mutex<BTreeSet<i32>>>> = Once::new();
+        let is_new = ASKED.get_or_init(Arc::default).lock().is_ok_and(|mut asked| asked.insert(app));
         let until = Instant::now() + if root.turn_on("AXManualAccessibility") || is_new { Duration::from_millis(300) } else { Duration::ZERO };
         while focused.is_none() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(25));
+            thread::sleep(Duration::from_millis(25));
             focused = focus();
         }
     }

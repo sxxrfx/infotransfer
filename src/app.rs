@@ -7,14 +7,15 @@ use crate::face::{self, Face};
 use crate::hands::Hands;
 use crate::mac::{self, Lane, Rect, Tap, Wish};
 use crate::stage::Stage;
+use crate::world::mpsc::channel;
+use crate::world::process::{self, Child, Command, Stdio};
+use crate::world::{Flag, Once, fs, thread, var_os};
 use crate::{line, sight};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::mpsc::channel;
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::atomic::Ordering::SeqCst;
+use std::sync::{Arc, LazyLock};
 
 /// Everything that only the main thread may touch.
 pub struct App {
@@ -37,9 +38,9 @@ pub struct App {
 }
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
-static CORE: OnceLock<Arc<Core>> = OnceLock::new();
+static CORE: Once<Arc<Core>> = Once::new();
 /// From here on nothing is answered, so that a copy opened now runs itself.
-static CLOSING: AtomicBool = AtomicBool::new(false);
+static CLOSING: Flag = Flag::new(false);
 /// Other apps are asked here, one question after the other.
 pub static EYES: LazyLock<Lane> = LazyLock::new(|| Lane::new(c"eyes"));
 
@@ -73,17 +74,17 @@ pub fn wait<T: Send + 'static>(work: impl FnOnce(&mut App) -> T + Send + 'static
 /// Starts the app and runs until it is quit.
 pub fn run() -> i32 {
     // Two slow questions to macOS, asked at once and while the rest gets ready.
-    std::thread::spawn(mac::meet_the_screen);
-    let may_see_text = std::thread::spawn(mac::may_see_text);
+    thread::spawn(mac::meet_the_screen);
+    let may_see_text = thread::spawn(mac::may_see_text);
     let folder = folder();
     let listener = match line::open(&folder) {
         // The copy that is already running has opened its settings instead.
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => return 0,
         listener => listener,
     };
-    let is_on = |name| std::env::var_os(name).is_some_and(|v| v == "1");
+    let is_on = |name| var_os(name).is_some_and(|v| v == "1");
     let inside = crate::inside("Resources");
-    let voice = if inside.join("words.bin").exists() { inside } else { PathBuf::from("data") };
+    let voice = if fs::exists(inside.join("words.bin")).unwrap_or(false) { inside } else { PathBuf::from("data") };
     let options = Options { folder, voice, first_version: first_version(), silent: is_on("INFOTRANSFER_SILENT") };
     let core = CORE.get_or_init(|| Arc::new(Core::new(options, Arc::new(changed)))).clone();
     mac::set_patience(0.25);
@@ -105,7 +106,7 @@ pub fn run() -> i32 {
     APP.set(Some(new));
     // Without the control line the app still reads; only the command line is lost.
     if let Ok(listener) = listener {
-        std::thread::spawn(move || line::listen(listener, answer));
+        thread::spawn(move || line::listen(listener, answer));
     }
     mac::answer_wishes(|wish| match wish {
         Wish::Reopen => face::show("settings"),
@@ -128,13 +129,25 @@ pub fn run() -> i32 {
     0
 }
 
+/// For the next test.
+#[cfg(test)]
+pub fn forget() {
+    APP.take();
+}
+
+/// For tests: the core itself, as long as it answers.
+#[cfg(test)]
+pub fn core() -> Option<Arc<Core>> {
+    CORE.get().filter(|_| !CLOSING.load(SeqCst))
+}
+
 fn event(event: mac::Event) -> bool {
     app(|app| app.event(event)).unwrap_or(false)
 }
 
 /// The core has something new; many changes at once are looked at once.
 fn changed() {
-    static WAITING: AtomicBool = AtomicBool::new(false);
+    static WAITING: Flag = Flag::new(false);
     if !WAITING.swap(true, SeqCst) {
         later(|app| {
             WAITING.store(false, SeqCst);
@@ -155,14 +168,14 @@ impl App {
         // Before the first reading it has nothing to take, so the start does not wait for it.
         later(|app| {
             app.others = Tap::new(&[mac::KEY_DOWN, mac::KEY_UP, mac::MOUSE_DOWN], true, event);
-            app.take_keys(app.can_stop());
+            app.take_keys();
         });
     }
 
-    /// Other keys than the reading key pass through here only while they mean something.
-    pub fn take_keys(&self, on: bool) {
+    /// Other keys than the reading key pass through here only while they mean something, and until one that was taken is up.
+    pub fn take_keys(&self) {
         if let Some(others) = &self.others {
-            others.turn(on);
+            others.turn(self.can_stop() || self.hands.taken.is_some());
         }
     }
 
@@ -207,7 +220,7 @@ impl App {
         self.drive(false).ok();
         self.face.all().for_each(mac::end);
         self.core.reader.close();
-        std::process::exit(0);
+        process::exit(0);
     }
 
     /// Starts the user's own cua-driver as a child, so that it shares this app's permissions.
@@ -219,9 +232,9 @@ impl App {
             }
             return Ok(Value::Null);
         }
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let home = var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let places = [home.join(".local/bin/cua-driver"), "/opt/homebrew/bin/cua-driver".into(), "/usr/local/bin/cua-driver".into()];
-        let program = places.iter().find(|p| p.exists()).ok_or("cua-driver is not installed on this Mac")?;
+        let program = places.iter().find(|p| fs::exists(p).unwrap_or(false)).ok_or("cua-driver is not installed on this Mac")?;
         let socket = folder().join("drive.sock");
         if !self.is_driving() {
             let mut child = Command::new(program);
@@ -321,7 +334,7 @@ fn command(request: &Value) -> Option<Result<Value, String>> {
                 found => Ok(found),
             })
         })(),
-        "read-area" => rect().and_then(|area| read(None, |face| Ok(sight::read(area, None, 0, face)?))),
+        "read-area" => rect().and_then(|area| read(None, |face| Ok(sight::boxed(area, face)?))),
         "key" => {
             let what = text("what").unwrap_or("tap").to_string();
             wait(move |app| app.key(&what, pid)).and_then(|answer| answer)
@@ -340,7 +353,8 @@ fn command(request: &Value) -> Option<Result<Value, String>> {
                 _ => Err("there is a welcome window and a settings window".into()),
             }
         }
-        "close" => face::ask_if_open(request),
+        // Closing the welcome is a change of the settings.
+        "close" => face::ask_if_open(request).inspect(|_| face::settle()),
         "press" => face::ask_if_open(request).and_then(|answer| match answer {
             Value::Null => Err(format!("there is nothing called {} to press", text("name").unwrap_or_default())),
             answer => {
@@ -387,7 +401,7 @@ fn state() -> Result<Value, String> {
         all["holding"] = json!(app.hands.holding);
         all["looking"] = json!(app.hands.looking);
         all["drive"] = json!(app.is_driving());
-        all["pid"] = json!(std::process::id());
+        all["pid"] = json!(process::id());
         all["memory_mb"] = json!((mac::memory_mb() * 10.0).round() / 10.0);
         all["window_pid"] = json!(app.face.app);
         (all, app.face.is_open())

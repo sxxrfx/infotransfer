@@ -4,9 +4,10 @@ use crate::app::{self, App, EYES, later};
 use crate::eyes::{self, words};
 use crate::mac::Rect;
 use crate::reader::Status;
+use crate::world::Instant;
 use serde_json::{Value, json};
 use std::ops::Range;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long the windows and what they need stay after the last use.
 const REST: Duration = Duration::from_secs(20);
@@ -94,7 +95,7 @@ impl App {
         if !busy && !self.is_resting() {
             self.clear_mark();
         }
-        self.take_keys(self.can_stop());
+        self.take_keys();
         self.show_state(state);
         if !std::mem::replace(&mut self.stage.ticking, true) {
             self.tick();

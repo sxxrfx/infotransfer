@@ -188,7 +188,11 @@ impl Words {
         let size = bytes.long()?;
         let known = bytes.take(size)?.to_vec();
         let groups = bytes.long()?;
-        let starts = (0..groups).map(|_| bytes.long()).collect::<Option<_>>()?;
+        let starts = (0..groups).map(|_| bytes.long()).collect::<Option<Vec<usize>>>()?;
+        // The last group is there with its first word, so the file is not cut off before it.
+        let mut last = Bytes(bytes.0.get(*starts.last()?..)?);
+        let length = last.take(2)?[1] as usize;
+        last.take(length)?;
         Some(Words { letters, known, starts, entries: bytes.0.to_vec() })
     }
 

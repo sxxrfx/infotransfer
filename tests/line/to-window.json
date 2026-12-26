@@ -1,0 +1,23 @@
+[
+  { "state": {
+    "status": "reading", "from": 40, "reading": 3, "size": "word", "sizes": ["word", "sentence", "paragraph", "page"],
+    "notice": "InfoTransfer needs your permission to see text in other apps.", "missing": "text", "voice_in_memory": true,
+    "settings": {
+      "key": "option", "begin": "paragraph", "speed": 1.25, "silence": 0.5, "softer": true, "menu_bar": false, "welcomed": true,
+      "own_words": [{ "word": "PR", "say": "pull request" }]
+    },
+    "one_word": "cherry", "may_see_text": true, "may_see_screen": true, "login": false,
+    "holding": false, "drawing": false, "looking": false, "resting": false, "in_place": true, "picture": [150.0, 110.0],
+    "practised": { "first_sound_ms": 7.9, "words": [{ "text": "The", "seconds": 0.21 }] }
+  } },
+  { "state": {
+    "status": "idle", "from": null, "reading": null, "size": null, "sizes": [], "notice": null, "missing": null, "voice_in_memory": false,
+    "settings": { "key": "option", "begin": "paragraph", "speed": 1.25, "silence": 0.5, "softer": true, "menu_bar": false, "welcomed": true, "own_words": [] },
+    "one_word": null, "may_see_text": true, "may_see_screen": true, "login": null,
+    "holding": false, "drawing": false, "looking": false, "resting": false, "in_place": false, "picture": null, "practised": null
+  } },
+  { "line": ["The", "old", "bridge"], "now": 1 },
+  { "mark": { "word": [[100.0, 100.0], [60.0, 20.0]], "boxes": [[[100.0, 100.0], [200.0, 20.0]]] } },
+  { "mark": { "word": [[100.0, 100.0], [60.0, 20.0]], "boxes": null } },
+  { "mark": null }
+]

@@ -1,10 +1,11 @@
 //! What the user chose. Saving never leaves a moment where a good copy is missing.
 
 use crate::page::Size;
+use crate::speaker::Way;
 use crate::text::Entry;
+use crate::world::fs::{self, File};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -61,6 +62,10 @@ impl Default for Settings {
 pub const SPEEDS: (f32, f32) = (0.75, 2.0);
 
 impl Settings {
+    pub fn way(&self) -> Way<'_> {
+        Way { speed: self.speed, softer: self.softer, own_words: &self.own_words }
+    }
+
     pub fn tidy(mut self) -> Self {
         let within = |v: f32, low: f32, high: f32, usual: f32| if v.is_finite() { v.clamp(low, high) } else { usual };
         self.speed = (within(self.speed, SPEEDS.0, SPEEDS.1, 1.25) * 20.0).round() / 20.0;
@@ -162,126 +167,4 @@ fn write_through(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::create(path)?;
     file.write_all(bytes)?;
     file.sync_all()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs::Permissions;
-    use std::os::unix::fs::PermissionsExt;
-
-    fn folder(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("infotransfer-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        path
-    }
-
-    fn with_speed(speed: f32) -> Settings {
-        Settings { speed, own_words: vec![Entry { word: "PR".into(), say: "pull request".into() }], ..Default::default() }
-    }
-
-    #[test]
-    fn settings_come_back_after_saving() {
-        let folder = folder("save");
-        let store = Store::new(&folder);
-        assert_eq!(store.load(), (Settings::default(), None));
-        store.save(&with_speed(1.5)).unwrap();
-        assert_eq!(store.load(), (with_speed(1.5), None));
-        fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn a_damaged_or_missing_file_falls_back_to_the_last_good_copy() {
-        let folder = folder("damaged");
-        let store = Store::new(&folder);
-        store.save(&with_speed(1.5)).unwrap();
-        for damage in [&b"{\"speed\": 1."[..], b"", b"\0\0\0\0", b"[1,2]"] {
-            fs::write(folder.join("settings.json"), damage).unwrap();
-            let (settings, told) = store.load();
-            assert_eq!(settings, with_speed(1.5));
-            assert!(told.is_some());
-            assert_eq!(fs::read(folder.join("settings.damaged.json")).unwrap(), damage);
-        }
-        store.save(&with_speed(2.0)).unwrap();
-        fs::remove_file(folder.join("settings.json")).unwrap();
-        assert_eq!(store.load().0, with_speed(2.0), "the copy has the last change too");
-        fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn nothing_is_overwritten_when_the_backup_cannot_be_made() {
-        let folder = folder("backup");
-        let store = Store::new(&folder);
-        store.save(&with_speed(1.5)).unwrap();
-        fs::create_dir_all(folder.join("settings.backup.new.json")).unwrap();
-        assert!(store.save(&with_speed(2.0)).is_err());
-        assert_eq!(store.load(), (with_speed(1.5), None));
-        fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn a_file_that_cannot_be_opened_is_kept() {
-        let folder = folder("closed");
-        let store = Store::new(&folder);
-        store.save(&with_speed(1.5)).unwrap();
-        let shut = |name: &str, mode| fs::set_permissions(folder.join(name), Permissions::from_mode(mode)).unwrap();
-        shut("settings.json", 0o000);
-        assert_eq!(store.load().0, with_speed(1.5));
-        store.save(&Settings::default()).unwrap();
-        shut("settings.damaged.json", 0o600);
-        let kept: Settings = serde_json::from_slice(&fs::read(folder.join("settings.damaged.json")).unwrap()).unwrap();
-        assert_eq!(kept, with_speed(1.5));
-        fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn a_save_cut_short_at_any_step_leaves_good_settings() {
-        let folder = folder("cut");
-        let store = Store::new(&folder);
-        store.save(&with_speed(1.5)).unwrap();
-        for leftover in ["settings.new.json", "settings.backup.new.json"] {
-            fs::write(folder.join(leftover), b"{\"spe").unwrap();
-            assert_eq!(store.load(), (with_speed(1.5), None));
-        }
-        store.save(&with_speed(1.75)).unwrap();
-        assert_eq!(store.load(), (with_speed(1.75), None));
-        fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn bad_values_are_refused_or_brought_into_range() {
-        let change = |text: &str| Settings::default().with(serde_json::from_str::<Value>(text).unwrap().as_object().unwrap());
-        assert_eq!(change(r#"{"speed": 9}"#).unwrap().speed, 2.0);
-        assert!(change(r#"{"speed": "fast"}"#).is_err());
-        assert!(change(r#"{"sped": 1}"#).unwrap_err().contains("sped"));
-        assert_eq!(change(r#"{"begin": "page"}"#).unwrap().begin, Size::Page);
-        assert!(change(r#"{"begin": "chapter"}"#).is_err());
-    }
-
-    #[test]
-    fn unknown_values_from_a_newer_version_survive() {
-        let folder = folder("newer");
-        let store = Store::new(&folder);
-        fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join("settings.json"), r#"{"speed":1.5,"later":{"a":1}}"#).unwrap();
-        let (settings, _) = store.load();
-        store.save(&settings).unwrap();
-        assert!(fs::read_to_string(folder.join("settings.json")).unwrap().contains("later"));
-        fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn the_first_version_is_read_and_left_alone() {
-        let folder = folder("first");
-        fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("old.json");
-        let old = r#"{"speech":{"speed":1.5,"sound":{"paragraph_pause_ms":700,"tone":"Warm"},"dictionary":[{"word":"repo","replacement":"repository","match_case":false}]},"activation_key":"fn"}"#;
-        fs::write(&path, old).unwrap();
-        let settings = Store::from_first_version(&path).unwrap();
-        assert_eq!((settings.speed, settings.silence, settings.softer, settings.key), (1.5, 0.7, false, Key::Fn));
-        assert_eq!(settings.own_words, [Entry { word: "repo".into(), say: "repository".into() }]);
-        assert_eq!(fs::read_to_string(&path).unwrap(), old);
-        assert_eq!(Store::from_first_version(&folder.join("none.json")), None);
-        fs::remove_dir_all(folder).unwrap();
-    }
 }

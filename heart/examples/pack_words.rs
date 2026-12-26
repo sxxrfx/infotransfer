@@ -1,6 +1,6 @@
 //! Builds `data/words.bin`: pack_words letters.bin lexicon.txt words.bin
 
-use infotransfer::words::{Words, pack, sounds, spelled};
+use heart::words::{Words, pack, sounds, spelled};
 
 fn main() {
     let path: Vec<String> = std::env::args().skip(1).collect();

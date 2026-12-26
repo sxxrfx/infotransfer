@@ -9,7 +9,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// For tests: nothing moves, as with Reduce Motion.
     static let still = ProcessInfo.processInfo.environment["INFOTRANSFER_STILL"] == "1"
     /// For tests: a screen of another size.
-    static let screen = ProcessInfo.processInfo.environment["INFOTRANSFER_SCREEN"].map { NSSizeFromString($0) }
+    static var screen = ProcessInfo.processInfo.environment["INFOTRANSFER_SCREEN"].map { NSSizeFromString($0) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let pause: (Notification) -> Void = { _ in Core.run("pause") }
