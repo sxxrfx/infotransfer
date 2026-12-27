@@ -1,9 +1,10 @@
 // A made-up page to read from, in a program of its own. Nobody sees it, but other programs can read it.
-//   page text|web|picture|password [select=<paragraph>] [at=<x>,<y>] [focus=no]
-//       prints its process number and the corner of its window once it is ready, and ends after five minutes
+//   page text|web|picture|password [select=<paragraph>] [at=<x>,<y>] [below] [focus=no]
+//       prints its process number, the corner of its window and the number of that once it is ready, and ends after five minutes
 //   page copy <text> [secret]
 //       copies to the clipboard for tests, never to the user's
-// With `at` it is visible there: give a place on a display of its own, not on the user's.
+// It is transparent. With `at` it is not, and has to be far outside of every screen. With `below` it is under the
+// wallpaper, because macOS makes pictures only of windows that are on a screen.
 
 import AppKit
 import WebKit
@@ -28,12 +29,14 @@ if words.first == "copy" {
 /// Says it has the keyboard, as the window in front does, without taking the keyboard. A web page names its focus only then.
 final class Front: NSWindow {
     override var isKeyWindow: Bool { option("focus") != "no" }
+    /// macOS would move a window with a title back onto the user's screen.
+    override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
 }
 
 /// Says that the page is there, once its words are and its paragraph is selected.
 func ready() {
     let corner = window.contentRect(forFrameRect: window.frame)
-    print(getpid(), Int(corner.minX), Int(NSScreen.screens[0].frame.height - corner.maxY))
+    print(getpid(), Int(corner.minX), Int(NSScreen.screens[0].frame.height - corner.maxY), window.windowNumber)
     fflush(stdout)
 }
 
@@ -84,11 +87,17 @@ default:
     window.makeFirstResponder(view)
     if let chosen { view.setSelectedRange((text as NSString).range(of: story[chosen])) }
 }
-if let place = option("at")?.split(separator: ",").compactMap({ Double($0) }), place.count == 2 {
+if words.contains("below") {
+    window.level = .init(Int(CGWindowLevelForKey(.minimumWindow)))
     window.alphaValue = 1
-    window.setFrameOrigin(CGPoint(x: place[0], y: NSScreen.screens[0].frame.height - place[1] - size.height))
-    // The user's pointer is never on the display that this page is on.
-    window.ignoresMouseEvents = false
+}
+// Mission Control does not show it.
+window.collectionBehavior = [.stationary, .ignoresCycle]
+if let place = option("at")?.split(separator: ",").compactMap({ Double($0) }), place.count == 2 {
+    let frame = CGRect(origin: CGPoint(x: place[0], y: NSScreen.screens[0].frame.height - place[1] - size.height), size: size)
+    if NSScreen.screens.contains(where: { $0.frame.insetBy(dx: -2000, dy: -2000).intersects(frame) }) { exit(1) }
+    window.setFrameOrigin(frame.origin)
+    (window.alphaValue, window.ignoresMouseEvents) = (1, false)
 }
 window.orderBack(nil)
 if words.first != "web" { DispatchQueue.main.async { ready() } }

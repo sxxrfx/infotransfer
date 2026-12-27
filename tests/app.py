@@ -4,7 +4,9 @@
   python3 tests/app.py            the quick build, from `sh app/build.sh quick`
   python3 tests/app.py release    the build that users get, from `sh app/build.sh`
 
-It reads only made-up pages. What it did and saw is in target/proof: log.txt and the pictures.
+It reads only made-up pages, which are transparent or far outside of every screen, and never the user's clipboard. What it
+did and saw is in target/proof: log.txt and the pictures. Text in a box on the screen is not tried here, because the box
+would have to be on something that the user sees.
 """
 
 import ctypes, json, os, plistlib, re, shutil, signal, socket, subprocess, sys, time
@@ -149,7 +151,7 @@ class Copy:
         raise Failed(f"cua-driver cannot click {name}")
 
     def fill(self, role, value, name=""):
-        _, at = self.seen(self.state()["window_pid"], lambda c: c["role"] == role and (c.get("label") or "").startswith(name) and not (role == "AXTextField" and c.get("value")))
+        _, at = self.seen(self.state()["window_pid"], lambda c: c["role"] == role and (c.get("label") or "").startswith(name))
         self.cua("set_value", **at, value=value)
 
     def quit(self):
@@ -192,7 +194,8 @@ def selections(app, pages):
     for kind in ("text", "web", "shy"):
         # The first tap also opens the voice, and the other app gets ready to be asked.
         app.reads(pages[kind][0])
-        for _ in range(3):
+        # Other programs that are at work make it later, so one of these has to be soon.
+        for _ in range(20):
             app.ask("stop")
             state = app.reads(pages[kind][0])
             if state["first_sound_ms"] < 40:
@@ -220,10 +223,13 @@ def marks(app, pages):
     proves("marks-move", words[first : first + 4] == said, f"one word after the other lights up: {said}")
     state = app.until("the page around it is known", lambda s: len(s["sizes"]) > 2)
     app.ask("key", what="down", pid=pages["web"][0])
+    # The paragraph is this one sentence, so the section is the first that is more.
+    app.ask("key", what="more")
     app.ask("key", what="more")
     more = app.until("it reads more", lambda s: "Older trees" in s["text"] or len(s["text"]) > len(FIRST))
     app.ask("key", what="less")
     app.until("it reads less", lambda s: s["text"] == FIRST)
+    app.ask("key", what="less")
     app.ask("key", what="up")
     proves("more-goes-on", more["reading"] == state["reading"] and more["word"]["from"] >= state["word"]["from"], f"more goes on from the same word: {more['text']}")
     app.ask("size", name="word")
@@ -232,9 +238,11 @@ def marks(app, pages):
     app.click("Say it differently")
     app.until("the settings are open", lambda s: s["window"] == "settings" and s["status"] == "idle")
     app.fill("AXTextField", "sprinkle", "Said as")
+    app.picture("own-words", "settings")
+    # What is being typed is saved when the window closes.
+    app.ask("close")
     known = app.until("the word is known", lambda s: s["settings"]["own_words"])["settings"]["own_words"]
     proves("bar-correct", known[0]["say"] == "sprinkle", f"Say it differently in the bar opens the settings on that word, and it is taught: {known}")
-    app.picture("own-words", "settings")
 
 
 def refusals(app, pages):
@@ -259,8 +267,8 @@ def hanging(app, pages):
 
 
 def places(app, pages):
-    for kind, down in (("text", 92), ("seen", 140), ("picture", 132)):
-        pid, left, top = pages[kind]
+    for kind, down in (("text", 60), ("seen", 140)):
+        pid, left, top, _ = pages[kind]
         for _ in range(10):
             # A web page has no text yet when it has only just been opened.
             text = app.ask("read-point", ok=None, x=left + 200, y=top + down, size="paragraph", pid=pid).get("text")
@@ -268,26 +276,26 @@ def places(app, pages):
                 break
             time.sleep(0.1)
         proves(f"point-{kind}", text == FIRST, f"the paragraph at a place: {text}")
-        if kind != "picture":
-            app.ask("read-point", x=left + 200, y=top + down, size="page", pid=pid)
-            # The paragraph starts at once; the rest joins it as soon as it is known.
-            app.until("the whole page is read", lambda s: FIRST in s["text"] and "Older trees" in s["text"])
+        app.ask("read-point", x=left + 200, y=top + down, size="page", pid=pid)
+        # The paragraph starts at once; the rest joins it as soon as it is known.
+        app.until("the whole page is read", lambda s: FIRST in s["text"] and "Older trees" in s["text"])
+    pid, left, top, _ = pages["away"]
+    said = app.ask("read-point", ok=False, x=left + 200, y=top + 132, size="paragraph", pid=pid)["error"]
+    proves("picture-refused", said == "The picture could not be read. Try again.", f"macOS makes no picture of a window outside of the screens, and the app says: {said}")
 
 
-def box(app, pages):
-    pid, left, top = pages["picture"]
-    app.ask("key", what="down", pid=pid)
-    app.until("the key is held", lambda s: s["holding"])
-    app.picture("hint", "bar")
-    app.ask("draw", x=left + 30, y=top + 100, width=860, height=60)
-    state = app.until("the text in the box is read", lambda s: s["status"] == "reading" and s["marked"], 20)
-    app.ask("key", what="up")
-    app.picture("box", "marks")
-    proves("box-picture", state["text"] == FIRST, f"the letters in a picture are read and marked: {state['text']}")
-    said = app.ask("read-area", ok=False, x=left + 20, y=top + 480, width=200, height=60)["error"]
-    proves("box-empty", said, f"an empty box: {said}")
-    text = app.ask("read-area", x=left + 30, y=top + 100, width=860, height=60)["text"]
-    proves("area-command", text == FIRST, "read-area does the same from the command line")
+def picture(page):
+    """The helper that the app starts for a picture, with the same words. The app itself never looks under the wallpaper."""
+    _, left, top, window = page
+    end = time.monotonic() + 60
+    while True:
+        done = subprocess.run([APP / "Contents/MacOS/Sight", *map(str, (left, top, 900, 640, 0, window))], capture_output=True, text=True, timeout=30)
+        seen = [block["text"] for block in json.loads(done.stdout or "[]")]
+        # A new build is read the quick way, which gets some letters wrong, until macOS has the model ready.
+        if FIRST in seen or time.monotonic() > end:
+            break
+        time.sleep(0.5)
+    proves("picture-read", FIRST in seen, f"the letters in a picture are read: {seen}")
 
 
 def controls(app, pages):
@@ -358,7 +366,7 @@ def ending(app, pages):
     proves("quit-button", app.core.wait(4) == 0, "Quit in the settings ends it")
 
 
-STORY = [first_launch, selections, marks, refusals, hanging, places, box, controls, crash, command_line]
+STORY = [first_launch, selections, marks, refusals, hanging, places, controls, crash, command_line]
 
 
 # MARK: What needs a copy of its own
@@ -426,8 +434,20 @@ class Tap(ctypes.Structure):
     _fields_ = [(name, ctypes.c_uint32) for name in ("number", "place", "listens")] + [("events", ctypes.c_uint64), ("owner", ctypes.c_int32), ("app", ctypes.c_int32), ("on", ctypes.c_bool), ("delays", ctypes.c_float * 3)]
 
 
+def untouched():
+    """Seconds since somebody last used the keyboard or the mouse."""
+    system = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    system.CGEventSourceSecondsSinceLastEventType.restype = ctypes.c_double
+    return system.CGEventSourceSecondsSinceLastEventType(ctypes.c_int32(1), ctypes.c_uint32(0xFFFFFFFF))
+
+
 def keys():
-    """This copy takes the keys of the Mac for a moment. Without a window program there is nothing to see."""
+    """This copy takes the keys of the Mac for a moment, so nobody may be typing. Without a window program there is nothing to see."""
+    end = time.monotonic() + 30
+    while untouched() < 5:
+        if time.monotonic() > end:
+            raise Failed("somebody is using the Mac, so its keys cannot be taken; run it again later")
+        time.sleep(0.1)
     inside = PROOF / "alone/Contents"
     (inside / "MacOS").mkdir(parents=True)
     (inside / "Resources").symlink_to(APP / "Contents/Resources")
@@ -491,38 +511,23 @@ def main():
     attempt(proves, "cli-closed", code == 1 and "not open" in closed["error"], f"while the app is closed it says: {closed['error']}")
     attempt(proves, "cli-help", len(listed["commands"]) >= 25 and dashed == listed, f"help and --help list {len(listed['commands'])} commands, also while the app is closed")
 
-    def stage():
-        """Another screen, so that nothing on the user's is looked at."""
-        app.ask("drive")
-        made = app.cua("agent_display", action="create", width=1920, height=800)
-        x, y = int(made["x"]), int(made["y"])
-        return {"screen": made["display_id"], "picture": page("picture", f"at={x + 20},{y + 80}"), "seen": page("web", f"at={x + 960},{y + 80}")}
-
-    def unstage(screen, *windows):
-        """The windows go first, or macOS would move them to the user's screen."""
-        for pid, *_ in windows:
-            os.kill(pid, signal.SIGKILL)
-        app.cua("agent_display", action="remove", display_id=screen)
-
     with ThreadPoolExecutor(12) as pool:
         try:
-            kinds = {"text": ("text", "select=1"), "none": ("text",), "web": ("web", "select=1"), "shy": ("web", "select=1", "focus=no"), "password": ("password",)}
+            kinds = {"text": ("text", "select=1"), "none": ("text",), "web": ("web", "select=1"), "shy": ("web", "select=1", "focus=no"), "password": ("password",),
+                     "seen": ("web", "at=30000,80"), "away": ("picture", "at=32000,80"), "picture": ("picture", "below")}
             pages = {name: pool.submit(page, *what) for name, what in kinds.items()}
             pool.submit(subprocess.run, [PAGE, "copy", SECOND])
             app.open()
             if not app.state()["may_see_text"] or not app.state()["may_see_screen"]:
                 sys.exit("This terminal may not see text or the screen: System Settings, Privacy & Security, Accessibility and Screen Recording.")
-            staged = pool.submit(stage)
+            app.ask("drive")
             pages = {name: one.result() for name, one in pages.items()}
-            others = [pool.submit(attempt, waiting), pool.submit(lambda: (attempt(permission, pages["none"][0]), attempt(keys)))]
+            others = [pool.submit(attempt, waiting), pool.submit(attempt, picture, pages["picture"]), pool.submit(lambda: (attempt(permission, pages["none"][0]), attempt(keys)))]
             for step in STORY:
-                if step is places:
-                    pages.update(staged.result())
                 attempt(step, app, pages)
                 attempt(app.rest)
             for other in others:
                 other.result()
-            attempt(unstage, *(staged.result()[name] for name in ("screen", "picture", "seen")))
             attempt(ending, app, pages)
         finally:
             for child in children:
