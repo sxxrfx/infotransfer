@@ -22,18 +22,19 @@ The old numbers are from commit `8f951f2` on 26 December, all of its tests one a
 | All tests, nothing changed | 443 s | 0.4 s | 16 |
 | All tests after a small change | 368 s | 23 s | 3 to 4 |
 | All tests from nothing | 497 s | 248 s | 7 to 16 |
-| Checks on GitHub | there were none | 82 s, the first time | |
+| Checks on GitHub, `core` and `windows` | there were none | 35 s, and 82 s when `heart` or a library changed | |
 
 What is left of them:
 
 - **Nothing changed:** looking whether anything has. The tool that knows it, `mission once`, is not part of this
   repository. Without it `./check` proves everything each time.
-- **A small change** in the core: building takes 4 s and the built app 8 s, of which 6 are spent watching that it does nothing
+- **A small change** in the core: building takes about 5 s and the built app 8 s, of which 6 are spent watching that it does nothing
   while it waits. For the rest it waited until nobody had touched the Mac for 5 seconds, because for a moment it takes
   Escape. When somebody keeps typing for 30 seconds, `./check app` fails and says so.
 - **From nothing:** the two models alone take 162 s. The builds of the other parts wait for each other, to leave the Mac
   some room.
-- **On GitHub:** nearly all of it is building. The tests themselves run for 3 s.
+- **On GitHub:** getting the Mac ready and the stored builds takes 13 s, building and testing 22 s. The tests of the core run for
+  3 of these.
 
 ## Planted faults
 
