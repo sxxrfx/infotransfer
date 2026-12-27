@@ -403,7 +403,7 @@ final class Windows: NSObject, NSWindowDelegate {
 
         let copied = Button("Read what I copied", .link) { Core.run("read-clipboard") }
         content.put(copied, 44, foot, copied.room, 36)
-        let quit = Button("Quit", .plain) { [self] in quit() }, first = Button("First launch", .plain) { [self] in open("welcome") }
+        let quit = Button("Quit", .plain) { [self] in self.quit() }, first = Button("First launch", .plain) { [self] in open("welcome") }
         content.put(quit, size.width - 32 - quit.room, foot, quit.room, 36)
         content.put(first, size.width - 32 - quit.room - first.room, foot, first.room, 36)
     }
