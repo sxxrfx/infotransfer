@@ -298,6 +298,21 @@ def picture(page):
     proves("picture-read", {FIRST, SECOND} <= set(seen), f"the letters in a picture are read, also a paragraph of two lines: {seen}")
 
 
+def unready():
+    """With a home where macOS has nothing prepared, the quick way answers while the accurate one gets ready."""
+    home = PROOF / "unready"
+    home.mkdir()
+    look = lambda: subprocess.Popen([APP / "Contents/MacOS/Sight"], env={**os.environ, "CFFIXED_USER_HOME": str(home)}, stdout=subprocess.PIPE, text=True)
+    first = look()
+    children.append(first)
+    time.sleep(0.4)
+    second = look()
+    children.append(second)
+    seen = json.loads(second.communicate(timeout=30)[0])
+    proves("picture-unready", first.poll() is None and seen[0]["text"] == "A warm week" and len(seen[0]["words"]) == 3, f"a picture is read while macOS prepares for the one before: {seen}")
+    first.kill()
+
+
 def controls(app, pages):
     app.ask("show", window="settings")
     for look in ("light", "dark"):
@@ -526,7 +541,7 @@ def main():
                 sys.exit("This terminal may not see text or the screen: System Settings, Privacy & Security, Accessibility and Screen Recording.")
             app.ask("drive")
             pages = {name: one.result() for name, one in pages.items()}
-            others = [pool.submit(attempt, waiting), pool.submit(attempt, picture, pages["picture"]), pool.submit(lambda: (attempt(permission, pages["none"][0]), attempt(keys)))]
+            others = [pool.submit(attempt, waiting), pool.submit(attempt, unready), pool.submit(attempt, picture, pages["picture"]), pool.submit(lambda: (attempt(permission, pages["none"][0]), attempt(keys)))]
             for step in STORY:
                 attempt(step, app, pages)
                 attempt(app.rest)

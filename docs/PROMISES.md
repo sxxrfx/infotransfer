@@ -15,7 +15,7 @@ name here was not shown, or when it shows one that is not here). The third is sh
 | Pause and go on | `pause-hanging-app` | `a_pause_is_silent_at_once_and_goes_on_from_the_same_word`, "it pauses when the Mac sleeps and opens the settings when it is opened again" |
 | Stop | `escape-real` | `escape_silences_at_once_and_is_ours_only_while_it_means_something`, `stop_is_silent_at_once_whatever_is_on_its_way`, `the_rules_hold_for_anyone`, both models of `verify-order-of-events` |
 | Silence between paragraphs | | `paragraphs_are_apart_as_long_as_the_user_wants` |
-| Draw a box | `picture-read` | `a_box_is_read_while_the_key_is_held_and_after_it`, `text_in_a_picture_is_read_and_marked_where_it_was_seen`, "a box is drawn while the key is held" |
+| Draw a box | `picture-read` `picture-unready` | `a_box_is_read_while_the_key_is_held_and_after_it`, `text_in_a_picture_is_read_and_marked_where_it_was_seen`, "a box is drawn while the key is held" |
 | Passwords | `password-refused` | `passwords_are_never_read_and_nothing_is_said_about_empty_places` |
 | Read what was copied | `copied-read` `copied-secret` | `what_was_copied_is_read_unless_it_is_secret_or_no_text` |
 | Settings | `settings-stay` | `a_change_counts_at_once_and_is_there_after_the_next_start`, "every word in the sentence has its controls, and each does what it says" |
