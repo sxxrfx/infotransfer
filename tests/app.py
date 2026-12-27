@@ -327,21 +327,18 @@ def picture(page):
 
 def unready():
     """With a home where macOS has nothing prepared, the quick way answers while the accurate one gets ready."""
-    # A busy Mac can be done with the first before the second is there, and then nothing is shown.
-    for attempts in range(4):
-        home = PROOF / f"unready{attempts}"
-        home.mkdir()
-        both = []
-        for _ in range(2):
-            both.append(subprocess.Popen([APP / "Contents/MacOS/Sight"], env={**os.environ, "CFFIXED_USER_HOME": str(home)}, stdout=subprocess.PIPE, text=True))
-            children.append(both[-1])
-            time.sleep(0.4)
-        seen = json.loads(both[1].communicate(timeout=30)[0])
-        is_first_busy = both[0].poll() is None
-        both[0].kill()
-        if is_first_busy:
-            break
-    proves("picture-unready", is_first_busy and seen[0]["text"] == "A warm week" and len(seen[0]["words"]) == 3, f"a picture is read while macOS prepares for the one before: {seen}")
+    home = PROOF / "unready"
+    home.mkdir()
+    # Only one at a time has the model prepared, and that goes by the file. Another step uses the one in the app.
+    helper = shutil.copy(APP / "Contents/MacOS/Sight", home)
+    both = []
+    for _ in range(2):
+        both.append(subprocess.Popen([helper], env={**os.environ, "CFFIXED_USER_HOME": str(home)}, stdout=subprocess.PIPE, text=True))
+        children.append(both[-1])
+        time.sleep(0.4)
+    seen = json.loads(both[1].communicate(timeout=30)[0])
+    proves("picture-unready", both[0].poll() is None and seen[0]["text"] == "A warm week" and len(seen[0]["words"]) == 3, f"a picture is read while macOS prepares for the one before: {seen}")
+    both[0].kill()
 
 
 def controls(app, pages):
