@@ -9,7 +9,7 @@ did and saw is in target/proof: log.txt and the pictures. Text in a box on the s
 would have to be on something that the user sees.
 """
 
-import ctypes, json, os, plistlib, re, shutil, signal, socket, subprocess, sys, time
+import ctypes, json, os, plistlib, re, shutil, signal, socket, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -408,7 +408,10 @@ def waiting():
 
 def permission(text):
     """Opened like from the Finder, the app has only the permissions that macOS gave to itself."""
-    copy = Copy("c", {"welcomed": True}, INFOTRANSFER_HOME=str(PROOF / "c"))
+    # It starts at the top of the disk, so its folder needs a whole path, and a short one for the socket.
+    short = Path(tempfile.mkdtemp())
+    (short / "c").symlink_to(PROOF / "c")
+    copy = Copy("c", {"welcomed": True}, INFOTRANSFER_HOME=str(short / "c"))
     given = [f"--env={name}={value}" for name, value in copy.env.items() if name.startswith("INFOTRANSFER_")]
     subprocess.run(["open", "-g", "-n", *given, APP], check=True)
     try:
@@ -426,6 +429,7 @@ def permission(text):
         copy.ask("quit", ok=None)
         while pid and is_running(pid):
             time.sleep(0.05)
+        shutil.rmtree(short)
 
 
 class Tap(ctypes.Structure):

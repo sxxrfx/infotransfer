@@ -233,7 +233,8 @@ FirstWords ==      \* Worker::speak while the output starts
 Starts(result) ==  \* Worker::start_output; an output that hangs takes neither step
   /\ pc = "starting" /\ out # "lost"
   /\ out' = result /\ pc' = after
-  /\ UNCHANGED <<picture, hold, sound, inbox, session, retried, after, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
+  /\ retried' = (retried /\ result # "on")    \* one that takes sound may die, and be opened again, once more
+  /\ UNCHANGED <<picture, hold, sound, inbox, session, after, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 GivesUpStarting ==
   /\ pc = "starting" /\ StartHasLimit

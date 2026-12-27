@@ -14,7 +14,7 @@ Tests reach this badly: five threads take part (the main thread, the voice threa
 ## Run it
 
 ```sh
-sh .claude/skills/verify-order-of-events/check.sh      # a minute and a half
+sh .claude/skills/verify-order-of-events/check.sh      # two minutes
 sh .claude/skills/verify-order-of-events/check.sh 5    # one more thing done by the user, ten minutes or more
 ```
 
@@ -47,7 +47,7 @@ Read every result with the `/statechart` skill of pstack. It turns a counterexam
 
 The models take for granted that macOS passes Escape to the app. `take_keys` in `src/app.rs` asks for it whenever there is something to stop, and `escape-real` in `verify-infotransfer` reads from macOS that this works. In the first 13 ms after the reading key works, right after a launch, Escape still goes to the app in front.
 
-Sync commit: `a6b1186` (the models described the code at this commit)
+Sync commit: `7d08bda` (the models described the code at this commit)
 
 | Guard | Where | What happens without it |
 | --- | --- | --- |
