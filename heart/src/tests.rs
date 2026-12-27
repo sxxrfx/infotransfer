@@ -155,6 +155,7 @@ fn headings_paragraphs_and_wrapped_lines_are_told_apart() {
     use Gap::*;
     for (text, gaps) in [
         ("A title\n\nBody text here.\n\nMore of it.", &[Short, Paragraph, None][..]),
+        ("What the old gardener told me about the trees\n\nBody text here.\n\nMore of it.", &[Short, Paragraph, None]),
         ("One paragraph.\nAnother one.", &[Paragraph, None]),
         ("This text was broken into lines by a program that\nlikes narrow columns, so these are not paragraphs\nat all but one sentence.", &[None]),
         ("The first line of a letter is this one, and it is\nlong enough. The second one follows at once, as it\nshould. This one is the last.\n\nAnother thought.", &[None, Paragraph, None]),

@@ -33,7 +33,7 @@ pub struct Sound {
     pub is_playing: bool,
     pub played_at_exit: bool,
     /// Every word that was made.
-    words: Vec<String>,
+    pub words: Vec<String>,
     /// Equal samples in a row: when, how loud, and how many.
     played: Vec<(u64, f32, usize)>,
 }

@@ -230,6 +230,20 @@ fn a_new_speed_goes_on_from_the_same_word() {
 }
 
 #[test]
+fn going_on_from_the_first_word_of_a_sentence_does_not_make_the_one_before_again() {
+    on_a_mac(|| {
+        open();
+        read("One two.\n\nThree four five.");
+        until_word("Three");
+        let made = || mac(|m| m.sound.words.len());
+        let before = made();
+        ask(json!({ "do": "set", "speed": 1.5 }));
+        until_word("four");
+        assert_eq!(made() - before, 3);
+    });
+}
+
+#[test]
 fn quick_changes_of_mind_end_with_the_last_one() {
     on_a_mac(|| {
         open();

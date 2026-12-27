@@ -180,6 +180,16 @@ fn escape_silences_at_once_and_is_ours_only_while_it_means_something() {
         wait(0.1);
         assert!(escape());
         assert_eq!(state()["notice"], Value::Null);
+        // All keys still pass through here until an arrow that was taken is up.
+        read(LONG);
+        until_word("bridge");
+        key_down();
+        wait(0.05);
+        assert!(input(crate::mac::keystroke(KEY_DOWN, SLOWER, OPTION).unwrap()));
+        key_up();
+        run("stop");
+        wait(0.1);
+        assert!(hears_all_keys() && !escape());
     });
 }
 
