@@ -7,12 +7,13 @@ use crate::settings::Settings;
 use crate::speaker::Speaker;
 use crate::text::{Gap, Part, length16};
 use crate::voice::{RATE, hurry};
+use crate::world::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use crate::world::thread::{self, JoinHandle};
+use crate::world::{Instant, Mutex, MutexGuard};
 use std::collections::VecDeque;
 use std::ops::Range;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, PoisonError};
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -107,18 +108,12 @@ pub struct Timing {
     pub notice: Duration,
 }
 
-impl Default for Timing {
-    fn default() -> Self {
-        Timing { start: Duration::from_secs(5), patience: Duration::from_millis(1200), rest: Duration::from_secs(20), notice: Duration::from_secs(6) }
-    }
-}
-
 pub struct Reader {
     orders: Sender<Order>,
     picture: Arc<Mutex<Picture>>,
     queue: Arc<Queue>,
     settings: Arc<Mutex<Settings>>,
-    timing: Timing,
+    pub timing: Timing,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -162,7 +157,7 @@ impl Reader {
             retried: false,
             awake: false,
         };
-        let thread = std::thread::Builder::new().name("reader".into()).spawn(move || worker.run(&inbox)).ok();
+        let thread = thread::Builder::new().name("reader".into()).spawn(move || worker.run(&inbox)).ok();
         Reader { orders, picture, queue, settings, timing, thread }
     }
 
@@ -336,7 +331,7 @@ impl Reader {
         self.order(Order::Quit);
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(1) && self.thread.as_ref().is_some_and(|thread| !thread.is_finished()) {
-            std::thread::sleep(Duration::from_millis(2));
+            thread::sleep(Duration::from_millis(2));
         }
     }
 }
@@ -359,6 +354,8 @@ struct Session {
     /// Finished sound that did not fit in the queue yet.
     waiting: VecDeque<f32>,
     said_anything: bool,
+    /// How many samples of silence there are since the last word.
+    quiet: usize,
     /// Prepared, waiting for the key to come up.
     held: Option<Instant>,
     paused: bool,
@@ -530,6 +527,7 @@ impl Worker {
             from,
             waiting: VecDeque::new(),
             said_anything: false,
+            quiet: 0,
             held,
             paused: false,
             end: None,
@@ -567,7 +565,8 @@ impl Worker {
         if last.is_some_and(|p| p.gap == Gap::None)
             && let Some(before) = passage.parts(0).iter().find(|p| p.range.end == from)
         {
-            session.waiting.extend(silence(before.gap, &settings));
+            session.quiet = silence(before.gap, &settings);
+            session.waiting.extend(std::iter::repeat_n(0.0, session.quiet));
         }
         session.parts = passage.parts(from);
         (session.next, session.from, session.end, session.passage) = (0, said, None, passage);
@@ -590,7 +589,7 @@ impl Worker {
         self.alive = (self.queue.asked(), Instant::now());
         let queue = self.queue.clone();
         let (done, started) = channel();
-        std::thread::spawn(move || {
+        thread::spawn(move || {
             hurry();
             let result = output.start(&queue);
             if result.is_err() {
@@ -640,7 +639,7 @@ impl Worker {
         let Some(session) = &mut self.session else { return };
         if wants && let Some(part) = session.parts.get(session.next) {
             let settings = lock(&self.settings).clone();
-            let spoken = match self.speaker.say(&session.passage.text, part, &settings) {
+            let spoken = match self.speaker.say(&session.passage.text, part, &settings.way()) {
                 Ok(spoken) => spoken,
                 Err(problem) => return self.fail(&problem),
             };
@@ -662,10 +661,13 @@ impl Worker {
                 picture.said.extend(piece.words.iter().take(room).map(|(at, letters)| (letters.clone(), at.len())));
                 picture.marks.extend(piece.words.into_iter().map(|(at, letters)| (base + (at.start - cut) as u64, letters)));
                 session.waiting.extend(piece.samples);
-                session.said_anything = true;
+                (session.said_anything, session.quiet) = (true, 0);
             }
             if session.said_anything {
-                session.waiting.extend(silence(part.gap, &settings));
+                // Of several paragraphs without a word in them, only one makes a pause.
+                let pause = silence(part.gap, &settings);
+                session.waiting.extend(std::iter::repeat_n(0.0, pause.saturating_sub(session.quiet)));
+                session.quiet = session.quiet.max(pause);
             }
         }
         while !session.waiting.is_empty() {
@@ -689,6 +691,7 @@ impl Worker {
         let asked = self.queue.asked();
         if asked != self.alive.0 {
             self.alive = (asked, Instant::now());
+            self.retried = false;
         }
         let Some(session) = &self.session else {
             if self.rest() {
@@ -797,13 +800,14 @@ impl Worker {
     }
 }
 
-fn silence(gap: Gap, settings: &Settings) -> std::iter::RepeatN<f32> {
+/// How long the voice is silent after a part, in samples.
+fn silence(gap: Gap, settings: &Settings) -> usize {
     let seconds = match gap {
         Gap::None => 0.0,
         Gap::Short => settings.silence * 0.6,
         Gap::Paragraph => settings.silence,
     };
-    std::iter::repeat_n(0.0, (seconds * RATE as f32) as usize)
+    (seconds * RATE as f32) as usize
 }
 
 fn give_memory_back() {
@@ -815,6 +819,3 @@ fn give_memory_back() {
         malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
     }
 }
-
-#[cfg(test)]
-mod tests;

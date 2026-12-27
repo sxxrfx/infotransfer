@@ -3,9 +3,17 @@
 version = 4
 
 [[package]]
+name = "heart"
+version = "2.0.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "infotransfer"
 version = "2.0.0"
 dependencies = [
+ "heart",
  "serde",
  "serde_json",
 ]

@@ -43,12 +43,10 @@ it drive on        # lets cua-driver press the buttons, with InfoTransfer's perm
 ## Check it
 
 ```sh
-cargo test --lib                    # text, pronunciation, voice, reading: seconds
-cargo test --test app -- --ignored --test-threads 2  # the built app: both programs, the key, crashes, opening it twice
-python3 .claude/skills/verify-infotransfer/drive.py prove       # every feature, with pictures in target/proof
-sh .claude/skills/verify-order-of-events/check.sh               # Escape always silences it, in every order of events
+./check             # everything that changed since it was last proven, all parts at the same time
+./check --fresh     # everything
 ```
 
-All of them run hidden, open no sound output, use made-up pages, and leave the mouse and your own copy alone. For half
-a second one step takes the real keys, to see that macOS gives them back.
-[What was checked last](VERIFIED.md).
+It runs hidden, opens no sound output, uses made-up pages, and leaves the mouse and your own copy alone. For half a second
+one step takes the real keys, to see that macOS gives them back; it waits until nobody is typing.
+[What each part shows](PROMISES.md), and [what was checked last](VERIFIED.md).

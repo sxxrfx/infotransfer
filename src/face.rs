@@ -4,13 +4,14 @@
 
 use crate::app::{App, answer, later, wait};
 use crate::mac::{self, Lane};
+use crate::world::mpsc::{Receiver, Sender, channel, sync_channel};
+use crate::world::process::{Child, ChildStdin, Command, Stdio};
+use crate::world::{Instant, thread};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::LazyLock;
-use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// What the user did in a window, one thing after the other.
 static COMMANDS: LazyLock<Lane> = LazyLock::new(|| Lane::new(c"commands"));
@@ -79,7 +80,7 @@ impl App {
         self.face.turn += 1;
         self.forget_told();
         let turn = self.face.turn;
-        std::thread::spawn(move || attend(turn, &inbox));
+        thread::spawn(move || attend(turn, &inbox));
     }
 
     fn face_ended(&mut self, turn: u64) {
@@ -95,7 +96,7 @@ impl App {
 
 /// Opens a window, for the main thread, which must not wait for it.
 pub fn show(window: &'static str) {
-    std::thread::spawn(move || ask(json!({ "do": "show", "window": window, "step": 1 })));
+    thread::spawn(move || ask(json!({ "do": "show", "window": window, "step": 1 })));
 }
 
 /// Looks after one run of the window program, on a thread of its own.
@@ -108,7 +109,7 @@ fn attend(turn: u64, inbox: &Receiver<String>) {
         if turn == all.face.turn && all.face.is_open() { all.face.app = app } else { all.face.leaving.push(app) }
     });
     if let Some(out) = child.stdout.take() {
-        std::thread::spawn(move || {
+        thread::spawn(move || {
             BufReader::new(out).lines().map_while(Result::ok).for_each(|line| heard(&line));
             later(move |app| app.face_ended(turn));
         });
@@ -116,7 +117,7 @@ fn attend(turn: u64, inbox: &Receiver<String>) {
     if let Some(input) = child.stdin.take() {
         // One that hangs does not read, and writing to it waits for ever once the pipe is full.
         let (pass, lines) = sync_channel(1000);
-        std::thread::spawn(move || write(input, &lines));
+        thread::spawn(move || write(input, &lines));
         while inbox.recv().is_ok_and(|line| pass.try_send(line).is_ok()) {}
         drop(pass);
         leave(child);
@@ -134,7 +135,7 @@ fn leave(mut child: Child) {
         if matches!(child.try_wait(), Ok(Some(_))) {
             return;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(100));
     }
     let _ = child.kill();
     let _ = child.wait();

@@ -1,25 +1,32 @@
+#[cfg(not(test))]
+pub mod line;
+#[cfg(not(test))]
+pub mod mac;
+#[cfg(not(test))]
+mod world;
+
+#[cfg(test)]
+mod sim;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+use sim::{line, mac, world};
+
 pub mod app;
 pub mod command;
 pub mod eyes;
 pub mod face;
 pub mod hands;
-pub mod line;
 pub mod login;
-pub mod mac;
-pub mod math;
 pub mod memory;
-pub mod numbers;
 pub mod page;
 pub mod player;
 pub mod reader;
 pub mod settings;
 pub mod sight;
-pub mod sound;
-pub mod speaker;
 pub mod stage;
-pub mod text;
-pub mod voice;
-pub mod words;
+
+use heart::{speaker, text, voice};
 
 #[global_allocator]
 static MEMORY: memory::Memory = memory::Memory;

@@ -5,7 +5,7 @@ usage: python letters.py lexicon.txt letters.bin [--holdout]
 The lexicon has one word per line followed by its phonemes, separated by spaces.
 Each letter is matched to the sounds it makes (none to three), then a network
 learns to name those sounds from the letters around it and the sounds before it.
-`examples/pack_words.rs` afterwards stores only the words the network gets wrong.
+`heart/examples/pack_words.rs` afterwards stores only the words the network gets wrong.
 Needs numpy and mlx. --holdout keeps 5% of the words aside and only reports.
 """
 import collections, math, random, struct, sys

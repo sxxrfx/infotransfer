@@ -2,11 +2,12 @@
 //! how far macOS has emptied it is the only thing we call "reading".
 
 use crate::voice::RATE;
+use crate::world::{AtomicBool, AtomicU64, AtomicUsize, Instant, thread};
 use std::ffi::c_void;
 use std::ptr::null;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU32, Ordering::*};
+use std::time::Duration;
 
 /// Ten seconds of speech.
 pub const ROOM: usize = RATE * 10;
@@ -45,6 +46,9 @@ impl Stretch {
 
     /// The sound `past` steps of the output after a sample of ours.
     fn at(&self, past: usize, sample: impl Fn(usize) -> f32) -> f32 {
+        if self.rate == RATE {
+            return sample(REACH - 1);
+        }
         let place = past as f32 / self.rate as f32 * PHASES as f32;
         let (row, rest) = (place as usize, place.fract());
         let near = self.weights[row].iter().zip(&self.weights[row + 1]);
@@ -245,14 +249,14 @@ impl Output for Nowhere {
         self.stop();
         let (on, queue, start) = (Arc::new(AtomicBool::new(true)), queue.clone(), Instant::now());
         self.0 = Some(on.clone());
-        std::thread::spawn(move || {
+        thread::spawn(move || {
             let (mut out, plain, mut taken) = ([0.0; RATE / 200], Stretch::new(RATE), 0);
             while on.load(Acquire) {
                 while taken < (start.elapsed().as_secs_f64() * RATE as f64) as usize {
                     queue.fill(&mut out, &plain, Duration::ZERO);
                     taken += out.len();
                 }
-                std::thread::sleep(Duration::from_millis(4));
+                thread::sleep(Duration::from_millis(4));
             }
         });
         Ok(())
@@ -470,19 +474,21 @@ mod tests {
 
     #[test]
     fn the_output_that_plays_nowhere_takes_sound_as_fast_as_a_real_one_until_it_is_stopped() {
-        let queue = Arc::new(Queue::new(false));
-        queue.write(&vec![0.5; RATE]);
-        queue.hold(false);
-        let (mut output, start) = (Nowhere::default(), Instant::now());
-        output.start(&queue).unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        let (taken, most) = (queue.taken() as usize, start.elapsed().as_secs_f64() * RATE as f64 + RATE as f64 / 100.0);
-        assert!(taken > RATE / 10 && (taken as f64) < most, "{taken} samples");
-        drop(output);
-        std::thread::sleep(Duration::from_millis(20));
-        let taken = queue.taken();
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(queue.taken(), taken);
+        crate::sim::once(0, 0, || {
+            let queue = Arc::new(Queue::new(false));
+            queue.write(&vec![0.5; RATE]);
+            queue.hold(false);
+            let mut output = Nowhere::default();
+            output.start(&queue).unwrap();
+            crate::sim::wait(0.5);
+            let taken = queue.taken() as f64 / RATE as f64;
+            assert!((0.4..0.52).contains(&taken), "{taken} seconds");
+            drop(output);
+            crate::sim::wait(0.05);
+            let taken = queue.taken();
+            crate::sim::wait(0.5);
+            assert_eq!(queue.taken(), taken);
+        });
     }
 
     #[test]

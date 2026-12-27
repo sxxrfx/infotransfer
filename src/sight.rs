@@ -3,8 +3,9 @@
 
 use crate::eyes::{Found, NO_PICTURE, NO_SCREEN_PERMISSION, Still};
 use crate::mac::{self, Point, Rect};
+use crate::world::process::{Command, Stdio};
+use crate::world::thread;
 use std::io::BufReader;
-use std::process::{Command, Stdio};
 
 fn helper() -> Command {
     let mut helper = Command::new(crate::inside("MacOS/Sight"));
@@ -14,12 +15,12 @@ fn helper() -> Command {
 
 /// Lets macOS get ready for the first picture. Until then text is read the quick way, which sees less.
 pub fn prepare() {
-    std::thread::spawn(|| helper().stdout(Stdio::null()).status());
+    thread::spawn(|| helper().stdout(Stdio::null()).status());
 }
 
 /// All text in a part of the screen, or in the one window that is there.
 /// `hidden` is the program whose windows are left out.
-pub fn read(area: Rect, window: Option<i64>, app: i32, hidden: i32) -> Result<Option<Found>, &'static str> {
+fn read(area: Rect, window: Option<i64>, app: i32, hidden: i32) -> Result<Option<Found>, &'static str> {
     if !mac::may_see_screen() {
         return Err(NO_SCREEN_PERMISSION);
     }
@@ -29,9 +30,15 @@ pub fn read(area: Rect, window: Option<i64>, app: i32, hidden: i32) -> Result<Op
     // It says nothing when macOS gives no picture, or takes too long over it.
     let seen = look.stdout.take().and_then(|said| serde_json::from_reader(BufReader::new(said)).ok());
     // After its answer it may still get macOS ready for the next picture.
-    std::thread::spawn(move || look.wait());
+    thread::spawn(move || look.wait());
     let seen: Vec<Still> = seen.ok_or(NO_PICTURE)?;
     Ok(Found::still(seen, app))
+}
+
+/// All text in a box, which lies over some app: its words light up as long as that app is what the user sees there.
+pub fn boxed(area: Rect, hidden: i32) -> Result<Option<Found>, &'static str> {
+    let below = mac::windows().into_iter().find(|w| w.frame.holds(area.middle()) && w.app != hidden);
+    read(area, None, below.map_or(0, |window| window.app), hidden)
 }
 
 /// The text of the window at a place, from the paragraph at that place on.

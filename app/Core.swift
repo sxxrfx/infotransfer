@@ -80,8 +80,10 @@ enum Core {
     static func run(_ name: String, _ more: [String: Any] = [:]) { say(more.merging(["do": name]) { $1 }) }
 }
 
-func after(_ seconds: Double, _ work: @escaping () -> Void) {
-    DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+/// Tests let time pass by themselves.
+enum Time {
+    static var now: () -> Double = CACurrentMediaTime
+    static var after: (Double, @escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) }
 }
 
 /// Between places that count from the top and places that count from the bottom.

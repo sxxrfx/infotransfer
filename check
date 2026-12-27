@@ -1,0 +1,55 @@
+#!/bin/sh
+# Proves all that has to be true: ./check [--fresh] [core] [clippy] [windows] [app] [order]
+# What has not changed since it was last proven is not proven again, where `mission once` is there to know that.
+# --fresh proves everything. Without the name of a part it is all five, at the same time.
+set -u
+cd "$(dirname "$0")" || exit 2
+fresh=""
+[ "${1:-}" != --fresh ] || { fresh=--fresh; shift; }
+[ $# -gt 0 ] || set -- core clippy windows app order
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+
+have() { command -v "$1" > /dev/null; }
+# Runs what comes after --, as long as something named before it has changed.
+once() {
+  if have mission; then mission once $fresh "$@"; return; fi
+  while [ "$1" != -- ]; do shift; done
+  shift
+  "$@"
+}
+# Fails when anything stood in front of the user.
+hidden="" swift=""
+! have in-front || hidden="in-front --"
+
+core="--on src --on heart --on data --on tests/line --on Cargo.toml --on Cargo.lock --on rust-toolchain.toml --on .cargo --env USERS --env SEED --env TRIES"
+# Which Swift there is.
+tools=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json
+[ ! -f $tools ] || swift="--on $tools"
+models=.claude/skills/verify-order-of-events
+part() {
+  case $1 in
+    core) once --quick $core -- cargo test --workspace --lib --quiet ;;
+    clippy) once --quick $core -- cargo clippy --workspace --all-targets --quiet -- -D warnings && echo "clippy has nothing to say" ;;
+    windows) once --quick $swift --on app --on tests/windows --on tests/line -- $hidden sh tests/windows/run.sh ;;
+    app) once --quick $core $swift --on app --on NOTICE --on tests/app.py --on tests/page.swift --on docs/PROMISES.md -- $hidden sh -c 'sh app/build.sh quick && python3 tests/app.py' ;;
+    order) once --heavy --on $models/Reading.tla --on $models/Reading.cfg --on $models/Copies.tla --on $models/Copies.cfg --on $models/check.sh -- sh $models/check.sh ;;
+    *) echo "There is no part called $1."; return 2 ;;
+  esac
+}
+
+for name in "$@"; do
+  { part "$name" > "$out/$name" 2>&1; echo $? > "$out/$name.end"; } &
+done
+wait
+bad=0
+for name in "$@"; do
+  if [ "$(cat "$out/$name.end")" = 0 ]; then
+    echo "ok      $name: $(grep -v '^$' "$out/$name" | grep -v '^in-front' | tail -1)"
+  else
+    bad=1
+    echo "BROKEN  $name"
+    tail -40 "$out/$name"
+  fi
+done
+exit $bad

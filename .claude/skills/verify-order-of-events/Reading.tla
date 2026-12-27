@@ -11,6 +11,7 @@ CONSTANTS
   GateUnderLock,   \* reader.rs let_out: looks at turn and paused in one step with hold
   GrowCarriesOn,   \* reader.rs Order::Grow: the voice thread itself reads on, under the same turn
   HushOnTap,       \* hands.rs up: a tap pauses before other apps are asked
+  TapsNumbered,    \* hands.rs act: a pause or a new reading came after the tap, so the tap does nothing
   EndKeepsPaused,  \* reader.rs end: a pause just before the end still counts when the reading grows
   StartHasLimit,   \* reader.rs start_output: gives up on an output that does not start
   WishesNumbered,  \* hands.rs ask and answer: what a slow command finds is dropped once it is late
@@ -77,7 +78,7 @@ Resume ==          \* resume
 (* ---- the main thread: the key and Escape ---- *)
 
 Escape ==          \* App::stop, Reader::stop
-  /\ Act /\ (passage # 0 \/ eyes = "asked" \/ slow = "current" \/ box = "drawing")
+  /\ Act /\ (passage # 0 \/ eyes # "none" \/ slow = "current" \/ box = "drawing")
   /\ turn' = turn + 1 /\ passage' = 0 /\ paused' = FALSE /\ notice' = FALSE
   /\ hold' = TRUE /\ sound' = 0 /\ Send([do |-> "stop", turn |-> turn + 1])
   /\ eyes' = "none" /\ hushed' = FALSE /\ wish' = "silence" /\ Outdate
@@ -115,11 +116,19 @@ SeenNothingNew ==      \* hands.rs act, the same text or none: a tap goes back a
 
 Command(change, now) ==
   /\ Act /\ change /\ wish' = now
-  /\ UNCHANGED <<worker, out, deaths, eyes, hushed, lane, box, face>>
+  /\ UNCHANGED <<worker, out, deaths, hushed, lane, box, face>>
 
-ReadCommand == Command(StartReading /\ Outdate, "sound")
-PauseCommand == Command(Pause /\ Outdate, "silence")
-ResumeCommand == Command(Resume /\ UNCHANGED slow, "sound")
+Overtake == Outdate /\ eyes' = IF eyes = "asked" THEN "late" ELSE eyes
+ReadCommand == Command(StartReading /\ Overtake, "sound")
+PauseCommand == Command(Pause /\ Overtake, "silence")
+ResumeCommand == Command(Resume /\ UNCHANGED <<slow, eyes>>, "sound")
+
+SeenTooLate ==     \* hands.rs act, when the reader has another number than this tap
+  /\ eyes = "late" /\ eyes' = "none" /\ hushed' = FALSE
+  /\ IF TapsNumbered \/ hushed \/ passage = 0
+       THEN UNCHANGED <<picture, hold, sound, inbox>>
+       ELSE IF paused THEN Resume ELSE Pause
+  /\ UNCHANGED <<worker, out, deaths, lane, slow, box, face, wish, acts>>
 
 (* ---- wishes whose text takes a moment to find: what was copied, a place, a picture, a box ---- *)
 
@@ -224,7 +233,8 @@ FirstWords ==      \* Worker::speak while the output starts
 Starts(result) ==  \* Worker::start_output; an output that hangs takes neither step
   /\ pc = "starting" /\ out # "lost"
   /\ out' = result /\ pc' = after
-  /\ UNCHANGED <<picture, hold, sound, inbox, session, retried, after, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
+  /\ retried' = (retried /\ result # "on")    \* one that takes sound may die, and be opened again, once more
+  /\ UNCHANGED <<picture, hold, sound, inbox, session, after, deaths, eyes, hushed, lane, slow, box, face, wish, acts>>
 
 GivesUpStarting ==
   /\ pc = "starting" /\ StartHasLimit
@@ -301,7 +311,7 @@ VoiceThread ==
   \/ Take \/ Begin \/ FirstWords \/ Gate \/ MoreWords \/ Finished \/ NoSound \/ GivesUpStarting
 
 Next ==
-  \/ Escape \/ KeyDown \/ Tap \/ SeenSomethingElse \/ SeenNothingNew
+  \/ Escape \/ KeyDown \/ Tap \/ SeenSomethingElse \/ SeenNothingNew \/ SeenTooLate
   \/ ReadCommand \/ PauseCommand \/ ResumeCommand \/ More \/ MoreWasTooLate
   \/ SlowWish \/ SlowFound \/ SlowNothing \/ PointerDown \/ PointerUp
   \/ VoiceThread \/ Starts("on") \/ Starts("off") \/ HeldTooLong \/ Rests \/ LostComesBack

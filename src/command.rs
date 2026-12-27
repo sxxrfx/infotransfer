@@ -1,16 +1,22 @@
 //! The one set of commands. The windows, the key and the command line all use it.
 
 use crate::page::{Page, Passage, Size, byte_at, find_again};
-use crate::player::{Nowhere, Output, Queue, Speakers, wants_own};
+#[cfg(not(test))]
+use crate::player::Speakers;
+use crate::player::{Nowhere, Output, Queue, wants_own};
 use crate::reader::{Reader, Status, Timing};
 use crate::settings::{SPEEDS, Settings, Store};
+#[cfg(test)]
+use crate::sim::sound::{Heart, Speakers};
+#[cfg(not(test))]
 use crate::speaker::Heart;
 use crate::text::{Entry, length16};
+use crate::world::{Instant, Mutex, MutexGuard, fs, thread, var_os};
 use serde_json::{Map, Value, json};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::sync::{Arc, PoisonError, Weak};
+use std::time::Duration;
 
 /// Name, what it takes, what it does.
 const COMMANDS: &[(&str, &[&str], &str)] = &[
@@ -144,13 +150,15 @@ pub struct Options {
     pub first_version: Option<PathBuf>,
     /// For tests: no sound output is opened, or only the Mac's own at volume zero.
     pub silent: bool,
+    /// How long the voice stays in memory after a reading.
+    pub rest: Duration,
 }
 
 impl Core {
     pub fn new(options: Options, changed: Changed) -> Self {
         let store = Store::new(&options.folder);
         let (mut settings, repaired) = store.load();
-        let fresh = settings == Settings::default() && !options.folder.join("settings.json").exists();
+        let fresh = settings == Settings::default() && !fs::exists(options.folder.join("settings.json")).unwrap_or(false);
         if fresh && let Some(old) = options.first_version.as_deref().and_then(Store::from_first_version) {
             settings = old;
         }
@@ -161,7 +169,7 @@ impl Core {
             output,
             queue,
             settings.clone(),
-            Timing::default(),
+            Timing { start: Duration::from_secs(5), patience: Duration::from_millis(1200), rest: options.rest, notice: Duration::from_secs(6) },
             {
                 let changed = changed.clone();
                 move || changed()
@@ -431,7 +439,7 @@ impl Core {
                     if Instant::now() > until {
                         return Err(format!("still {}", json!(status).as_str().unwrap_or("busy")));
                     }
-                    std::thread::sleep(Duration::from_millis(5));
+                    thread::sleep(Duration::from_millis(5));
                 }
             }
             "help" => Ok(help()),
@@ -482,208 +490,20 @@ pub fn parse(words: &[String]) -> Result<Value, String> {
 
 /// The folder for settings and the control socket.
 pub fn folder() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    std::env::var_os("INFOTRANSFER_HOME").map_or_else(|| home.join("Library/Application Support/InfoTransfer 2"), PathBuf::from)
+    let home = var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    var_os("INFOTRANSFER_HOME").map_or_else(|| home.join("Library/Application Support/InfoTransfer 2"), PathBuf::from)
 }
 
 pub fn first_version() -> Option<PathBuf> {
     // A test home must never reach for the real one.
-    if std::env::var_os("INFOTRANSFER_HOME").is_some() {
-        return std::env::var_os("INFOTRANSFER_FIRST").map(PathBuf::from);
+    if var_os("INFOTRANSFER_HOME").is_some() {
+        return var_os("INFOTRANSFER_FIRST").map(PathBuf::from);
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    Some(home.join("Library/Application Support/InfoTransfer/settings.json")).filter(|p: &PathBuf| Path::exists(p))
+    let home = var_os("HOME").map(PathBuf::from)?;
+    Some(home.join("Library/Application Support/InfoTransfer/settings.json")).filter(|path| fs::exists(path).unwrap_or(false))
 }
 
 /// With one digit after the point.
-fn milliseconds(time: std::time::Duration) -> f64 {
+fn milliseconds(time: Duration) -> f64 {
     (time.as_secs_f64() * 1e4).round() / 10.0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn words(line: &str) -> Vec<String> {
-        line.split('|').map(String::from).collect()
-    }
-
-    #[test]
-    fn terminal_words_become_commands() {
-        assert_eq!(parse(&words("read|5 = five")).unwrap(), json!({"do": "read", "text": "5 = five"}));
-        assert_eq!(parse(&words("set|speed=1.5|begin=page")).unwrap(), json!({"do": "set", "speed": 1.5, "begin": "page"}));
-        assert_eq!(parse(&words("say-as|PR|pull request")).unwrap(), json!({"do": "say-as", "word": "PR", "say": "pull request"}));
-        assert_eq!(parse(&words("read-area|1|2|30|40")).unwrap()["height"], 40);
-        assert!(parse(&words("raed|hello")).unwrap_err().contains("raed"));
-        assert!(parse(&words("pause|now")).is_err());
-    }
-
-    fn core(name: &str) -> (Core, PathBuf) {
-        let folder = std::env::temp_dir().join(format!("infotransfer-core-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        let options = Options { folder: folder.clone(), voice: folder.clone(), first_version: None, silent: true };
-        (Core::new(options, Arc::new(|| {})), folder)
-    }
-
-    #[test]
-    fn a_disk_that_hangs_holds_no_key_up() {
-        let (core, folder) = core("disk");
-        std::fs::create_dir_all(&folder).unwrap();
-        // Writing to a pipe waits until somebody reads from it.
-        let pipe = folder.join("settings.new.json");
-        assert!(std::process::Command::new("/usr/bin/mkfifo").arg(&pipe).status().unwrap().success());
-        let (give, seen) = std::sync::mpsc::channel();
-        std::thread::scope(|all| {
-            all.spawn(|| core.run(&json!({"do": "set", "speed": 1.5})));
-            all.spawn(|| {
-                std::thread::sleep(Duration::from_millis(100));
-                give.send(core.settings().speed)
-            });
-            let speed = seen.recv_timeout(Duration::from_secs(1));
-            std::fs::read(&pipe).unwrap();
-            assert_eq!(speed, Ok(1.5));
-        });
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-
-    #[test]
-    fn settings_change_through_commands_and_stay() {
-        let (core, folder) = core("set");
-        assert_eq!(core.run(&json!({"do": "set", "speed": 1.5}))["settings"]["speed"], 1.5);
-        assert_eq!(core.run(&json!({"do": "faster"}))["settings"]["speed"].as_f64().map(|v| (v * 100.0).round()), Some(155.0));
-        core.run(&json!({"do": "say-as", "word": "PR", "say": "pull request"}));
-        core.run(&json!({"do": "say-as", "word": "pr", "say": "public relations"}));
-        assert_eq!(core.state()["settings"]["own_words"], json!([{"word": "pr", "say": "public relations"}]));
-        core.run(&json!({"do": "say-as", "word": "Nguyen", "say": "win"}));
-        // A corrected spelling stays in its place, and takes the place of a word that is the same.
-        for word in ["PRs", "Nguyen"] {
-            let answer = core.run(&json!({"do": "say-as", "word": word, "say": "pull requests", "instead": if word == "PRs" { "pr" } else { "PRs" }}));
-            let list = answer["settings"]["own_words"].clone();
-            assert_eq!(list[0], json!({"word": word, "say": "pull requests"}));
-            assert_eq!(list.as_array().unwrap().len(), if word == "PRs" { 2 } else { 1 });
-        }
-        assert_eq!(core.run(&json!({"do": "forget", "word": "nothing"}))["ok"], false);
-        assert_eq!(core.run(&json!({"do": "set", "colour": "red"}))["ok"], false);
-        let (kept, told) = Store::new(&folder).load();
-        assert_eq!((kept, told), (core.settings().clone(), None));
-        std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn a_change_that_cannot_be_saved_is_said_out_loud() {
-        let (core, folder) = core("full");
-        std::fs::write(&folder, b"a file where the folder should be").unwrap();
-        assert_eq!(core.run(&json!({"do": "set", "speed": 1.5}))["ok"], false);
-        assert!(core.state()["notice"].as_str().unwrap().contains("could not be saved"));
-        assert_eq!(core.state()["settings"]["speed"], 1.5);
-        std::fs::remove_file(folder).unwrap();
-    }
-
-    const PAGE: &str = "Spring\n\nIt was warm. The trees bloomed.\n\nSummer\n\nHot days came.";
-
-    /// The sizes on offer, the size in use, and what it covers.
-    fn scope_of(core: &Core) -> (Value, Value, String) {
-        let state = core.state();
-        let scope = core.scope();
-        let scope = scope.as_ref().unwrap();
-        (state["sizes"].clone(), state["size"].clone(), scope.passage(scope.start).as_str().into())
-    }
-
-    #[test]
-    fn a_tap_on_a_paragraph_can_become_less_and_more() {
-        let (core, _) = core("sizes");
-        let all = json!(["word", "sentence", "paragraph", "section", "page"]);
-        let reading = core.run(&json!({"do": "read", "text": "It was warm. The trees bloomed.", "at": 14, "size": "paragraph"}))["reading"].clone();
-        assert_eq!(scope_of(&core), (all.clone(), json!("paragraph"), "It was warm. The trees bloomed.".into()));
-        let page = json!({"do": "around", "reading": reading, "text": PAGE, "heads": [0, 41], "at": 8});
-        assert_eq!(core.run(&page)["sizes"], all);
-        for (step, size, text) in [
-            ("less", "sentence", "It was warm."),
-            ("less", "word", "It"),
-            ("more", "sentence", "It was warm."),
-            ("more", "paragraph", "It was warm. The trees bloomed."),
-            ("more", "section", "Spring\n\nIt was warm. The trees bloomed."),
-            ("more", "page", PAGE),
-        ] {
-            assert_eq!(core.run(&json!({ "do": step }))["size"], size);
-            assert_eq!(scope_of(&core).2, text);
-        }
-        assert_eq!(core.run(&json!({"do": "more"}))["ok"], false);
-        assert_eq!(core.run(&page)["late"], true, "a page is only taken once");
-        core.run(&json!({"do": "stop"}));
-        assert_eq!(core.run(&json!({"do": "less"}))["ok"], false);
-    }
-
-    #[test]
-    fn a_page_that_belongs_to_a_stopped_reading_is_late_for_the_next_one() {
-        let (core, _) = core("numbers");
-        let read = json!({"do": "read", "text": "Summer", "size": "paragraph"});
-        let first = core.run(&read)["reading"].clone();
-        core.run(&json!({"do": "stop"}));
-        let second = core.run(&read)["reading"].clone();
-        let around = |reading: &Value| core.run(&json!({"do": "around", "reading": reading, "text": PAGE, "heads": [0, 41], "at": 41}));
-        assert_eq!(around(&first)["late"], true);
-        assert!(around(&second)["sizes"].is_array());
-    }
-
-    #[test]
-    fn a_selection_only_grows_when_its_page_is_known() {
-        let (core, _) = core("selection");
-        let reading = core.run(&json!({"do": "read", "text": "warm. The"}))["reading"].clone();
-        assert_eq!((core.state()["sizes"].clone(), core.state()["size"].clone()), (json!([]), Value::Null));
-        assert_eq!(core.run(&json!({"do": "around", "reading": reading, "text": "something else"}))["ok"], false);
-        core.run(&json!({"do": "around", "reading": reading, "text": PAGE, "heads": [0, 41]}));
-        assert_eq!(scope_of(&core), (json!(["selection", "paragraph", "section", "page"]), json!("selection"), "warm. The".into()));
-        core.run(&json!({"do": "size", "name": "section"}));
-        assert_eq!(scope_of(&core).2, "Spring\n\nIt was warm. The trees bloomed.");
-        core.run(&json!({"do": "size", "name": "selection"}));
-        assert_eq!(scope_of(&core).2, "warm. The");
-        assert_eq!(core.run(&json!({"do": "size", "name": "word"}))["ok"], false);
-    }
-
-    #[test]
-    fn a_selection_that_is_a_whole_paragraph_is_called_one() {
-        let (core, _) = core("exact");
-        let reading = core.run(&json!({"do": "read", "text": "It was warm. The trees bloomed.\n"}))["reading"].clone();
-        core.run(&json!({"do": "around", "reading": reading, "text": PAGE, "heads": [0, 41]}));
-        assert_eq!(scope_of(&core), (json!(["word", "sentence", "paragraph", "section", "page"]), json!("paragraph"), "It was warm. The trees bloomed.".into()));
-    }
-
-    #[test]
-    fn a_small_page_offers_only_what_differs() {
-        let (core, _) = core("small");
-        core.run(&json!({"do": "read", "text": "One sentence to try.", "size": "page", "whole": true}));
-        assert_eq!(scope_of(&core).1, "sentence");
-        core.run(&json!({"do": "read", "text": "No heading.\n\nHere at all.", "at": 15, "size": "section", "whole": true}));
-        assert_eq!(scope_of(&core).1, "page");
-        assert_eq!(core.scope().as_ref().unwrap().start, 13, "it starts where the user points");
-        assert_eq!(core.run(&json!({"do": "read", "text": "x", "size": "chapter"}))["ok"], false);
-    }
-
-    #[test]
-    fn a_stop_beats_a_change_of_size_that_is_under_way() {
-        let folder = std::env::temp_dir().join(format!("infotransfer-core-race-{}", std::process::id()));
-        let options = Options { folder, voice: "data".into(), first_version: None, silent: true };
-        let core = Core::new(options, Arc::new(|| ()));
-        let page = "The trees bloomed early this year, and nobody was ready for it. ".repeat(30);
-        for delay in 0..20 {
-            core.run(&json!({"do": "read", "text": page, "size": "sentence", "whole": true}));
-            core.run(&json!({"do": "wait", "for": "reading"}));
-            std::thread::scope(|all| {
-                all.spawn(|| core.run(&json!({"do": "size", "name": "page"})));
-                std::thread::sleep(Duration::from_micros(delay * 50));
-                core.stop();
-            });
-            std::thread::sleep(Duration::from_millis(5));
-            assert_eq!(core.state()["status"], "idle", "after {delay}");
-        }
-    }
-
-    #[test]
-    fn a_missing_voice_is_explained() {
-        let (core, _) = core("voice");
-        core.run(&json!({"do": "read", "text": "hello"}));
-        let state = core.run(&json!({"do": "wait", "for": "idle", "seconds": 2}));
-        assert!(state["notice"].as_str().unwrap().contains("voice is missing"), "{state}");
-    }
 }

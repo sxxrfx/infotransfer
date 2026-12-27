@@ -58,6 +58,8 @@ class Press: Flipped {
     private let act: () -> Void
     fileprivate(set) var hovered = false { didSet { needsDisplay = true } }
     fileprivate(set) var held = false { didSet { needsDisplay = true } }
+    /// Whether what is being typed is saved before this is done.
+    var savesTyping = true
 
     init(_ name: String, _ kind: NSAccessibility.Role = .button, act: @escaping () -> Void) {
         (self.name, self.kind, self.act) = (name, kind, act)
@@ -72,8 +74,7 @@ class Press: Flipped {
     required init?(coder: NSCoder) { nil }
 
     func press() {
-        // What was being typed is finished first.
-        if window?.firstResponder is NSText { window?.makeFirstResponder(nil) }
+        if savesTyping, window?.firstResponder is NSText { window?.makeFirstResponder(nil) }
         act()
         NSAccessibility.post(element: self, notification: .valueChanged)
     }
@@ -436,9 +437,11 @@ final class Panel: Flipped {
     }
 
     func row(_ text: String, _ control: NSView? = nil, _ size: CGSize = .zero, soft: Bool = false) {
-        let y = begin(50)
-        put(label(text, 15, .regular, soft ? Paint.soft : Paint.ink), 14, y + 15, frame.width - size.width - 44, 20)
-        if let control { put(control, frame.width - size.width - 16, y + (50 - size.height) / 2, size.width, size.height) }
+        // A control that leaves no room for its name goes below it.
+        let isWide = control != nil && text.width(15) + size.width + 48 > frame.width
+        let y = begin(isWide ? 90 : 50), left = isWide ? 16 : frame.width - size.width - 16
+        put(label(text, 15, .regular, soft ? Paint.soft : Paint.ink), 14, y + 15, frame.width - (isWide ? 28 : size.width + 44), 20)
+        if let control { put(control, left, y + (isWide ? 42 : (50 - size.height) / 2), size.width, size.height) }
     }
 
     func row(_ button: Button, _ other: Button? = nil) {

@@ -1,7 +1,6 @@
 #!/bin/sh
 # Checks the promise in SKILL.md: sh .claude/skills/verify-order-of-events/check.sh [MaxActs]
-# Both models have to hold, each has to fail without any one of its guards, and
-# the tests of the real code have to pass.
+# Both models have to hold, and each has to fail without any one of its guards.
 here=$(cd "$(dirname "$0")" && pwd)
 jar=${TLA_JAR:-$HOME/.cache/tla/tla2tools-1.7.4.jar}
 [ -f "$jar" ] || { echo "TLC is missing. SKILL.md says where to get it."; exit 2; }
@@ -62,18 +61,6 @@ for guard in $guards; do
         else
             echo "UNKNOWN TLC did not finish without $guard. All it said is in ${TMPDIR:-/tmp}/$guard.txt"
         fi
-    fi
-done
-
-cd "$here/../../.." || exit 2
-for test in in_any_order a_text_that_was_prepared a_pause_meant_for nothing_on_its_way an_output_that_never_starts reading_is_never_claimed a_stop_beats of_copies_that; do
-    cargo test --quiet --lib "$test" > "$out/test.txt" 2>&1
-    if grep -q " 1 passed" "$out/test.txt"; then
-        echo "passes  $test"
-    else
-        bad=1
-        echo "BROKEN  $test"
-        grep -E "^error|panicked|seed|never" -A1 "$out/test.txt" | head -8
     fi
 done
 exit $bad

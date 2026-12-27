@@ -14,18 +14,19 @@ Tests reach this badly: five threads take part (the main thread, the voice threa
 ## Run it
 
 ```sh
-sh .claude/skills/verify-order-of-events/check.sh      # a minute and a half
+sh .claude/skills/verify-order-of-events/check.sh      # two minutes
 sh .claude/skills/verify-order-of-events/check.sh 5    # one more thing done by the user, ten minutes or more
 ```
 
 It needs Java and TLC 1.7.4 in `~/.cache/tla/tla2tools-1.7.4.jar`, or anywhere else with `TLA_JAR=<path>`. It is `tla2tools.jar` of [release 1.7.4](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4), SHA-256 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`.
 
-The command does four things:
+The command does three things:
 
 1. It lists what changed in the covered files since the sync commit.
 2. It checks two TLA+ models in every order of steps: `Reading.tla` for the key, the voice, the sound output and the window program, and `Copies.tla` for opening the app more than once.
 3. It turns off one guard after the other. Each time a promise has to break. A guard that nothing misses is reported as `WRONG`.
-4. It runs eight tests of the real code. `in_any_order_a_stop_is_silent_and_a_reading_is_heard` lets 96 hurried users press things in random orders while the sound output dies, refuses and hangs.
+
+The real code is held to the same promises by `cargo test --lib`. `the_rules_hold_for_anyone` lets hurried users press things in random orders on a pretend Mac, while the sound output dies, refuses and hangs.
 
 Read every result with the `/statechart` skill of pstack. It turns a counterexample into its shortest path in plain words, and a passing model into a chart.
 
@@ -37,7 +38,7 @@ Read every result with the `/statechart` skill of pstack. It turns a counterexam
 | `src/reader.rs` | `prepare` | `KeyDown`: the text under the key is made into sound before the key comes up |
 | `src/reader.rs` | `obey`, `begin`, `speak`, `let_out`, `start_output`, `take_back`, `watch`, `end`, `fail` | `Take`, `Begin`, `FirstWords`, `MoreWords`, `Gate`, `Starts`, `GivesUpStarting`, `LostComesBack`, `NoSound`, `Finished`, `HeldTooLong`, `Rests`, `End` |
 | `src/player.rs` | `hold`, `clear`, `fill` | `hold` and `sound`; `Audible` is what `fill` lets through, and `RunsOut` is when it has taken all of it |
-| `src/hands.rs` | `up`, `act`, `read` | `Tap`, `SeenSomethingElse`, `SeenNothingNew` |
+| `src/hands.rs` | `up`, `act`, `read` | `Tap`, `SeenSomethingElse`, `SeenNothingNew`, `SeenTooLate` |
 | `src/hands.rs` | `ask`, `asked`, `answer`, `look`, `drew` | `SlowWish`, `SlowFound`, `SlowNothing`, `PointerDown`, `PointerUp`: what was copied, a place, a picture or a box takes a moment to find |
 | `src/command.rs` | `read`, `resize`, `pause` | `ReadCommand`, `More`, `PauseCommand` |
 | `src/app.rs` | `stop`, `quit`, `run`, `answer` | `Escape`, `Quit`, `Open` |
@@ -46,13 +47,14 @@ Read every result with the `/statechart` skill of pstack. It turns a counterexam
 
 The models take for granted that macOS passes Escape to the app. `take_keys` in `src/app.rs` asks for it whenever there is something to stop, and `escape-real` in `verify-infotransfer` reads from macOS that this works. In the first 13 ms after the reading key works, right after a launch, Escape still goes to the app in front.
 
-Sync commit: `a6b1186` (the models described the code at this commit)
+Sync commit: `7d08bda` (the models described the code at this commit)
 
 | Guard | Where | What happens without it |
 | --- | --- | --- |
 | `GateUnderLock` | `reader.rs` `let_out` | The user presses Escape while the output starts. The voice thread then opens the gate, and it speaks. |
 | `GrowCarriesOn` | `reader.rs` `Order::Grow` | "More" waits for the voice thread, the user presses Escape, and the thread that waited starts the reading again. |
 | `HushOnTap` | `hands.rs` `up` | The app in front hangs, so nobody knows what is selected, and the voice goes on until it answers. |
+| `TapsNumbered` | `hands.rs` `act` | A tap asks a slow app what is selected, Pause is pressed in the bar meanwhile, and the answer to the tap makes it speak again. |
 | `EndKeepsPaused` | `reader.rs` `end` | A pause in the moment in which a short heading ends is forgotten when the rest of the page is found. |
 | `StartHasLimit` | `reader.rs` `start_output` | The Mac's sound system hangs, and the app says "Starting" for ever. |
 | `WishesNumbered` | `hands.rs` `asked` | "Read what I copied" waits for the window program, the user presses Escape, and then the copied text is read. |
@@ -70,7 +72,7 @@ Sync commit: `a6b1186` (the models described the code at this commit)
 4. For a new guard add a switch to the model and to `Reading.cfg` or `Copies.cfg`. The check finds it there and turns it off.
 5. Move the sync commit forward only after you have confirmed that the models describe the code at the new commit.
 
-**A real bug or a wrong model?** Walk through the counterexample with the code open. Name the line that does each step. If every step has a line and nothing in the code forbids that order, it is a bug: write a test in `src/reader/tests.rs`, `src/line.rs` or `tests/app.rs` that forces this order, see it fail, and then repair the code. If a step has no line, or a lock forbids the order, the model is wrong: repair it and say in the commit why.
+**A real bug or a wrong model?** Walk through the counterexample with the code open. Name the line that does each step. If every step has a line and nothing in the code forbids that order, it is a bug: write a test in `src/tests` or `src/line.rs` that forces this order, see it fail, and then repair the code. If a step has no line, or a lock forbids the order, the model is wrong: repair it and say in the commit why.
 
 **When only the random test fails**, it prints a seed and what the user did. Then the model lacks a step that the code has. Find it before you touch the code.
 

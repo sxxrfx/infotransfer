@@ -49,7 +49,7 @@ pub struct Hands {
     /// What is being read, and where its letters are.
     pub reading: Option<Arc<Found>>,
     /// The key that was kept from the other apps, until it comes up.
-    taken: Option<i64>,
+    pub taken: Option<i64>,
 }
 
 impl Hands {
@@ -81,11 +81,15 @@ impl App {
                 false
             }
             mac::KEY_DOWN => {
-                if let Some(command) = self.meaning(event) {
+                if event.repeats && self.hands.taken == Some(event.code) {
+                    return true;
+                }
+                self.hands.taken = None;
+                if !event.repeats
+                    && let Some(command) = self.meaning(event)
+                {
                     self.hands.taken = Some(event.code);
-                    if !event.repeats {
-                        self.use_key(command);
-                    }
+                    self.use_key(command);
                     return true;
                 }
                 if self.hands.held && !self.hands.used {
@@ -93,7 +97,11 @@ impl App {
                 }
                 false
             }
-            mac::KEY_UP => self.hands.taken.take_if(|code| *code == event.code).is_some(),
+            mac::KEY_UP => {
+                let was_taken = self.hands.taken.take_if(|code| *code == event.code).is_some();
+                self.take_keys();
+                was_taken
+            }
             // Once the hint is up, the pointer draws a box or presses a button in the bar.
             _ => {
                 if self.hands.held && !self.hands.used && !self.hands.holding {
@@ -244,6 +252,8 @@ impl App {
         }
         self.hands.released = false;
         match std::mem::take(&mut self.hands.seen) {
+            // A pause came after this tap.
+            _ if !self.core.reader.is_current(self.hands.request) => {}
             Seen::Text(found) => self.read(found, None, true),
             _ if self.hands.hushed => {}
             _ if self.core.is_busy() => self.core.reader.toggle(),
@@ -370,7 +380,7 @@ impl App {
         self.hands.used = true;
         self.hands.request = self.core.reader.begin();
         let own = self.face.app;
-        self.look(area.middle(), EMPTY_BOX, move || sight::read(area, None, 0, own));
+        self.look(area.middle(), EMPTY_BOX, move || sight::boxed(area, own));
         self.refresh();
     }
 }
