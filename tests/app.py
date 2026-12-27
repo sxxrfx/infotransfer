@@ -292,10 +292,10 @@ def picture(page):
         done = subprocess.run([APP / "Contents/MacOS/Sight", *map(str, (left, top, 900, 640, 0, window))], capture_output=True, text=True, timeout=30)
         seen = [block["text"] for block in json.loads(done.stdout or "[]")]
         # A new build is read the quick way, which gets some letters wrong, until macOS has the model ready.
-        if FIRST in seen or time.monotonic() > end:
+        if {FIRST, SECOND} <= set(seen) or time.monotonic() > end:
             break
         time.sleep(0.5)
-    proves("picture-read", FIRST in seen, f"the letters in a picture are read: {seen}")
+    proves("picture-read", {FIRST, SECOND} <= set(seen), f"the letters in a picture are read, also a paragraph of two lines: {seen}")
 
 
 def controls(app, pages):
@@ -533,9 +533,13 @@ def main():
             for child in children:
                 if child.poll() is None:
                     child.kill()
-    wanted = set(re.findall(r"^\| `([a-z-]+)` \|.*\| app \|$", (REPO / "docs/PROMISES.md").read_text(), re.M)) if (REPO / "docs/PROMISES.md").exists() else set(proven)
-    for name in sorted(wanted - set(proven)):
+    # The second column of the table names what this shows.
+    rows = [line.split("|")[2] for line in (REPO / "docs/PROMISES.md").read_text().splitlines() if line.startswith("| ")]
+    wanted = set(re.findall(r"`([a-z-]+)`", " ".join(rows)))
+    for name in wanted - set(proven):
         broken.setdefault(name, "not shown")
+    for name in set(proven) - wanted:
+        broken[name] = "shown, but not in docs/PROMISES.md"
     for name, why in broken.items():
         print(f"BROKEN  {name}: {why[:600]}")
     print(f"{len(proven)} promises kept by the real app, {len(broken)} broken, in {time.monotonic() - STARTED:.1f} s; the log and the pictures are in target/proof")
