@@ -74,7 +74,10 @@ case "picture":
     view.setAccessibilityElement(false)
     window.contentView = view
 case "web":
-    let view = WKWebView(frame: CGRect(origin: .zero, size: size))
+    // It answers also while other windows lie over it.
+    let kind = WKWebViewConfiguration()
+    kind.preferences.inactiveSchedulingPolicy = .none
+    let view = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: kind)
     let page = story.enumerated().map { $0 == 0 ? "<h1 id=p0>\($1)</h1>" : "<p id=p\($0)>\($1.replacingOccurrences(of: "warm week", with: "<b>warm week</b>"))</p>" }
     window.contentView = view
     view.navigationDelegate = loading
