@@ -280,23 +280,29 @@ impl Ref {
         // SAFETY: always makes a value.
         Ref(unsafe { AXUIElementCreateSystemWide() })
     }
-    pub fn get(&self, name: &str) -> Option<Ref> {
-        let mut out = null();
-        // SAFETY: a value is only handed over when the answer is 0.
-        let code = unsafe { AXUIElementCopyAttributeValue(self.0, Ref::from_text(name).0, &mut out) };
+    /// Puts one question to an app. A value is only handed over when the answer is 0.
+    fn question(ask: impl FnOnce(&mut Raw) -> i32) -> Option<Ref> {
+        const CANNOT_COMPLETE: i32 = -25204;
+        let (mut out, start) = (null(), now());
+        let code = ask(&mut out);
+        // An app that is gone says the same, but at once.
+        if code == CANNOT_COMPLETE && now() - start > 200_000_000 {
+            LATE.set(LATE.get() + 1);
+        }
         if code == 0 { Ref::own(out) } else { None }
+    }
+    pub fn get(&self, name: &str) -> Option<Ref> {
+        // SAFETY: writes one value.
+        Ref::question(|out| unsafe { AXUIElementCopyAttributeValue(self.0, Ref::from_text(name).0, out) })
     }
     pub fn get_all(&self, names: &Ref) -> Vec<Ref> {
-        let mut out = null();
         // SAFETY: as above.
-        let code = unsafe { AXUIElementCopyMultipleAttributeValues(self.0, names.0, 0, &mut out) };
-        if code == 0 { Ref::own(out).map(|all| all.list()).unwrap_or_default() } else { vec![] }
+        let all = Ref::question(|out| unsafe { AXUIElementCopyMultipleAttributeValues(self.0, names.0, 0, out) });
+        all.map(|all| all.list()).unwrap_or_default()
     }
     pub fn ask(&self, name: &str, about: &Ref) -> Option<Ref> {
-        let mut out = null();
         // SAFETY: as above.
-        let code = unsafe { AXUIElementCopyParameterizedAttributeValue(self.0, Ref::from_text(name).0, about.0, &mut out) };
-        if code == 0 { Ref::own(out) } else { None }
+        Ref::question(|out| unsafe { AXUIElementCopyParameterizedAttributeValue(self.0, Ref::from_text(name).0, about.0, out) })
     }
     /// Says whether the app knows this switch.
     pub fn turn_on(&self, name: &str) -> bool {
@@ -305,10 +311,9 @@ impl Ref {
     }
     /// The part at a place, of one app or of whatever is in front there.
     pub fn hit(place: Point, only: Option<i32>) -> Option<Ref> {
-        let (root, mut out) = (only.map_or_else(Ref::everything, Ref::app), null());
+        let root = only.map_or_else(Ref::everything, Ref::app);
         // SAFETY: as above.
-        let code = unsafe { AXUIElementCopyElementAtPosition(root.0, place[0] as f32, place[1] as f32, &mut out) };
-        if code == 0 { Ref::own(out) } else { None }
+        Ref::question(|out| unsafe { AXUIElementCopyElementAtPosition(root.0, place[0] as f32, place[1] as f32, out) })
     }
     pub fn owner(&self) -> i32 {
         let mut app = 0;
@@ -316,6 +321,13 @@ impl Ref {
         unsafe { AXUIElementGetPid(self.0, &mut app) };
         app
     }
+}
+
+thread_local!(static LATE: Cell<u32> = const { Cell::new(0) });
+
+/// How many questions of this thread got no answer in time.
+pub fn late() -> u32 {
+    LATE.get()
 }
 
 /// How long an app may take to answer one question.

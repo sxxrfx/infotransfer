@@ -1,7 +1,7 @@
 //! What the reading key does: a tap reads, and holding it opens the rest.
 
 use crate::app::{self, App, EYES, later};
-use crate::eyes::{self, EMPTY_BOX, Found, NOTHING, PASSWORD};
+use crate::eyes::{self, EMPTY_BOX, Found, NOTHING, PASSWORD, Search};
 use crate::mac::{self, Event, Lane, Point, Rect};
 use crate::page::Size;
 use crate::settings::Key;
@@ -30,6 +30,7 @@ pub struct Hands {
     since: u64,
     let_go: u64,
     seen: Seen,
+    search: Option<Search>,
     /// This tap has paused a reading already.
     hushed: bool,
     /// The key was used in one of our own windows.
@@ -179,11 +180,13 @@ impl App {
         self.hands = Hands { request: self.core.reader.begin(), reading: self.hands.reading.take(), held: true, named: other.is_some(), since: event.at, ..Default::default() };
         self.core.reader.wake();
         let (number, size, own) = (self.hands.request, self.core.settings().begin, self.face.app);
-        let place = (!self.core.is_busy() && other.is_none()).then_some(event.place);
+        let (is_idle, core) = (!self.core.is_busy(), self.core.clone());
+        let place = (is_idle && other.is_none()).then_some(event.place);
         EYES.run(move || {
             let front = other.unwrap_or_else(mac::front_app);
             let inside = front != 0 && front == own;
-            let seen = match if inside { Ok(practice(own)) } else { find(front, place, size) } {
+            let search = Search::new(front, is_idle && other.is_some(), move || core.reader.is_current(number));
+            let seen = match if inside { Ok(practice(own)) } else { find(&search, place, size) } {
                 Ok(Some(found)) => Seen::Text(Arc::new(found)),
                 Ok(None) => Seen::Nothing,
                 Err(refusal) => Seen::Refused(refusal),
@@ -195,7 +198,7 @@ impl App {
                 if let Seen::Text(found) = &seen {
                     app.core.prepare(&found.request(&json!(size)));
                 }
-                (app.hands.seen, app.hands.inside) = (seen, inside);
+                (app.hands.seen, app.hands.inside, app.hands.search) = (seen, inside, Some(search));
                 app.act();
             });
         });
@@ -262,8 +265,18 @@ impl App {
             _ if self.hands.named => self.tell(NOTHING),
             _ => {
                 let (exactly, own) = (self.core.settings().begin == Size::Sentence, self.face.app);
-                let place = mac::pointer();
-                self.look(place, NOTHING, move || sight::page(place, None, exactly, own));
+                let (place, search) = (mac::pointer(), self.hands.search.take());
+                self.look(place, NOTHING, move || {
+                    let seen = sight::page(place, None, exactly, own);
+                    if matches!(seen, Ok(Some(_))) {
+                        return seen;
+                    }
+                    // An app that has only just been asked to speak may have begun meanwhile.
+                    match search.map(|search| eyes::selection(&search.last())) {
+                        None | Some(Ok(None)) => seen,
+                        Some(answer) => answer,
+                    }
+                });
             }
         }
         self.refresh();
@@ -386,12 +399,12 @@ impl App {
 }
 
 /// The selection, otherwise the paragraph at a place.
-fn find(app: i32, place: Option<Point>, size: Size) -> Result<Option<Found>, &'static str> {
-    let selected = eyes::selection(app);
+fn find(search: &Search, place: Option<Point>, size: Size) -> Result<Option<Found>, &'static str> {
+    let selected = eyes::selection(search);
     if !matches!(selected, Ok(None) | Err(PASSWORD)) {
         return selected;
     }
-    let block = place.map_or(Ok(None), |place| eyes::block(place, None, size <= Size::Sentence))?;
+    let block = place.map_or(Ok(None), |place| eyes::block(place, None, size <= Size::Sentence, search))?;
     if block.is_some() { Ok(block) } else { selected }
 }
 

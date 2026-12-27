@@ -5,7 +5,7 @@ has not changed since it passed. Nothing of it can be seen or heard.
 
 | Part | What it is | Result |
 |---|---|---|
-| `core` | the whole core on a pretend Mac, with 130 random users who do 30 things each, and how text and time are worked out | 111 and 16 tests pass |
+| `core` | the whole core on a pretend Mac, with 130 random users who do 30 things each, and how text and time are worked out | 116 and 16 tests pass |
 | `clippy` | the lints of Rust | nothing to say |
 | `windows` | the windows from the inside: every control pressed, all texts looked at for being cut off | 25 tests pass |
 | `app` | the built app on the real Mac, with copies that have a data folder of their own | 43 of 43 promises kept |
@@ -30,7 +30,7 @@ What is left of them:
   repository. Without it `./check` proves everything each time.
 - **A small change** in the core: building takes about 5 s and the built app 8 s, of which 6 are spent watching that it does nothing
   while it waits. For the rest it waited until nobody had touched the Mac for 5 seconds, because for a moment it takes
-  Escape. When somebody keeps typing for 30 seconds, `./check app` fails and says so.
+  Escape. It now waits for two minutes without a touch, gives Escape back the moment somebody comes, and tries again then.
 - **From nothing:** the two models alone take 162 s. The builds of the other parts wait for each other, to leave the Mac
   some room.
 - **On GitHub:** getting the Mac ready and the stored builds takes 13 s, building and testing 22 s. The tests of the core run for
@@ -80,8 +80,8 @@ whose spelling was being typed; "Start with" was cut off in the welcome.
 The end of [PROMISES.md](PROMISES.md) lists what would be seen or heard, or needs a person. Besides that:
 
 - A real sound output that dies, and a Mac that really sleeps. The pretend Mac does both.
-- A page that is slow to answer. The app waits 0.3 seconds for it. On a very busy Mac (load 40) that was too short for one
-  tap in twenty in a web page: the app then says that there is no text, and the next tap reads it.
+- A page that takes longer than about 1.2 seconds to answer. The app then says that there is no text, and the next tap
+  reads it. A page that answers sooner is read the moment it does, and an app that answers at once is not asked twice.
 - The built app on GitHub. Its Macs give no program the right to see text or the screen, so the
   workflow there runs `core` and `windows` only.
 

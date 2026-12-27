@@ -2,7 +2,7 @@
 //! line, and starts the window program when there is something to show.
 
 use crate::command::{Core, Options, finish, first_version, folder};
-use crate::eyes::{self, Found};
+use crate::eyes::{self, Found, Search};
 use crate::face::{self, Face};
 use crate::hands::Hands;
 use crate::mac::{self, Lane, Rect, Tap, Wish};
@@ -90,7 +90,7 @@ pub fn run() -> i32 {
     let rest = var_os("INFOTRANSFER_REST").and_then(|v| v.to_str()?.parse().ok()).unwrap_or(20);
     let options = Options { folder, voice, first_version: first_version(), silent: is_on("INFOTRANSFER_SILENT"), rest: Duration::from_secs(rest) };
     let core = CORE.get_or_init(|| Arc::new(Core::new(options, Arc::new(changed)))).clone();
-    mac::set_patience(0.25);
+    mac::set_patience(eyes::ANSWER.as_secs_f32());
     let mut new = App {
         core,
         unseen: is_on("INFOTRANSFER_UNSEEN"),
@@ -292,9 +292,10 @@ fn login(on: Option<bool>) -> Result<Value, String> {
 
 /// Reads a text the way the key would, and answers with it. Finding it can
 /// take a moment; what the user does meanwhile comes first.
-fn read(size: Option<Value>, find: impl FnOnce(i32) -> Result<Option<Found>, String>) -> Result<Value, String> {
-    let (number, face) = wait(|app| (app.ask(), app.face.app))?;
-    let found = find(face);
+fn read(app: Option<i32>, size: Option<Value>, find: impl FnOnce(i32, &Search) -> Result<Option<Found>, String>) -> Result<Value, String> {
+    let (number, face, core) = wait(|app| (app.ask(), app.face.app, app.core.clone()))?;
+    let search = Search::new(app.unwrap_or_else(mac::front_app), true, move || core.reader.is_current(number));
+    let found = find(face, &search);
     wait(move |app| app.answer(number, found, size))?
 }
 
@@ -328,16 +329,16 @@ fn command(request: &Value) -> Option<Result<Value, String>> {
     Some(match text("do")? {
         "state" => state(),
         "stop" => wait(App::stop).map(|()| Value::Null),
-        "read-selection" => read(None, |_| Ok(eyes::selection(pid.unwrap_or_else(mac::front_app))?)),
+        "read-selection" => read(pid, None, |_, search| Ok(eyes::selection(search)?)),
         "read-clipboard" => clipboard(),
         "read-point" => (|| {
             let place = [number("x")?, number("y")?];
-            read(Some(request["size"].clone()).filter(|s| !s.is_null()), |face| match eyes::block(place, pid, true)? {
+            read(pid, Some(request["size"].clone()).filter(|s| !s.is_null()), |face, search| match eyes::block(place, pid, true, search)? {
                 None => Ok(sight::page(place, pid, true, face)?),
                 found => Ok(found),
             })
         })(),
-        "read-area" => rect().and_then(|area| read(None, |face| Ok(sight::boxed(area, face)?))),
+        "read-area" => rect().and_then(|area| read(pid, None, |face, _| Ok(sight::boxed(area, face)?))),
         "key" => {
             let what = text("what").unwrap_or("tap").to_string();
             wait(move |app| app.key(&what, pid)).and_then(|answer| answer)

@@ -5,7 +5,7 @@ use crate::mac::{self, Point, Rect, Ref};
 use crate::world::{Instant, Mutex, Once, thread};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +17,11 @@ pub const PASSWORD: &str = "Passwords are never read aloud.";
 pub const NOTHING: &str = "There is no text to read here.";
 pub const EMPTY_BOX: &str = "There is no text in that box.";
 pub const NO_PICTURE: &str = "The picture could not be read. Try again.";
+
+/// How long a user waits for a busy Mac before hearing that there is nothing.
+const PATIENCE: Duration = Duration::from_millis(1200);
+/// How long an app may take to answer one question.
+pub const ANSWER: Duration = Duration::from_millis(250);
 
 type Refusal = &'static str;
 
@@ -309,30 +314,88 @@ fn parent(element: &Ref) -> Option<Ref> {
     element.get("AXParent")?.element()
 }
 
+// MARK: Patience
+
+/// The user's wish to hear a text, for as long as it takes to find it.
+#[derive(Clone)]
+pub struct Search {
+    pub app: i32,
+    since: Instant,
+    /// Nothing else is tried when an app has no selection.
+    is_last: bool,
+    is_wanted: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl Search {
+    pub fn new(app: i32, is_last: bool, is_wanted: impl Fn() -> bool + Send + Sync + 'static) -> Search {
+        Search { app, since: Instant::now(), is_last, is_wanted: Arc::new(is_wanted) }
+    }
+    pub fn last(&self) -> Search {
+        Search { is_last: true, ..self.clone() }
+    }
+
+    /// Whether to try once more, after a short rest.
+    fn goes_on(&self, limit: Duration) -> bool {
+        let goes_on = self.since.elapsed() < limit && (self.is_wanted)();
+        if goes_on {
+            thread::sleep(Duration::from_millis(25));
+        }
+        goes_on
+    }
+
+    /// An app on a busy Mac may miss its time to answer, which does not mean
+    /// that it has no text. An app that did answer is not asked again.
+    fn patiently(&self, find: impl Fn() -> Result<Option<Found>, Refusal>) -> Result<Option<Found>, Refusal> {
+        loop {
+            let late = mac::late();
+            let found = find();
+            // The last question may take a quarter of a second more.
+            if !matches!(found, Ok(None)) || mac::late() == late || !self.goes_on(PATIENCE.saturating_sub(ANSWER)) {
+                return found;
+            }
+        }
+    }
+}
+
 // MARK: The selection
 
-pub fn selection(app: i32) -> Result<Option<Found>, Refusal> {
+pub fn selection(search: &Search) -> Result<Option<Found>, Refusal> {
+    search.patiently(|| selected_in(search))
+}
+
+fn selected_in(search: &Search) -> Result<Option<Found>, Refusal> {
     if !mac::may_see_text() {
         return Err(NO_TEXT_PERMISSION);
     }
+    let app = search.app;
     let root = Ref::app(app);
     // Some web pages have a selection without saying that they have the focus.
     let focus = || root.get("AXFocusedUIElement").and_then(Ref::element).or_else(|| web_page(&window(&root)?));
+    let late = mac::late();
     let mut focused = focus();
-    if focused.is_none() {
+    if focused.is_none() && mac::late() == late {
         // Apps built on Chromium stay silent until they are asked to speak. Some
         // say that they do not know this switch, and use it; those get one wait.
-        static ASKED: Once<Arc<Mutex<BTreeSet<i32>>>> = Once::new();
-        let is_new = ASKED.get_or_init(Arc::default).lock().is_ok_and(|mut asked| asked.insert(app));
-        let until = Instant::now() + if root.turn_on("AXManualAccessibility") || is_new { Duration::from_millis(300) } else { Duration::ZERO };
-        while focused.is_none() && Instant::now() < until {
-            thread::sleep(Duration::from_millis(25));
+        static ASKED: Once<Arc<Mutex<BTreeMap<i32, Instant>>>> = Once::new();
+        let first = ASKED.get_or_init(Arc::default).lock().map_or(search.since, |mut asked| *asked.entry(app).or_insert_with(Instant::now));
+        let limit = match (root.turn_on("AXManualAccessibility"), first >= search.since) {
+            // Only the message that there is nothing has to wait this long.
+            (_, true) if search.is_last => PATIENCE,
+            (false, false) => Duration::ZERO,
+            _ => Duration::from_millis(300),
+        };
+        while focused.is_none() && mac::late() == late && search.goes_on(limit) {
             focused = focus();
         }
     }
     let Some(focused) = focused else { return Ok(None) };
+    let late = mac::late();
     if Node::look(&focused).is_secret() {
         return Err(PASSWORD);
+    }
+    // Whoever does not say what it is may be a password.
+    if mac::late() > late {
+        return Ok(None);
     }
     Ok(std::iter::successors(Some(focused), parent).take(12).find_map(|element| selected(element, app)))
 }
@@ -363,7 +426,11 @@ pub fn is_showing(app: i32, place: Point) -> bool {
 }
 
 /// The paragraph at a place on the screen, of one app or of the one in front there.
-pub fn block(place: Point, only: Option<i32>, exactly: bool) -> Result<Option<Found>, Refusal> {
+pub fn block(place: Point, only: Option<i32>, exactly: bool, search: &Search) -> Result<Option<Found>, Refusal> {
+    search.patiently(|| block_at(place, only, exactly))
+}
+
+fn block_at(place: Point, only: Option<i32>, exactly: bool) -> Result<Option<Found>, Refusal> {
     if !mac::may_see_text() {
         return Err(NO_TEXT_PERMISSION);
     }
@@ -530,8 +597,12 @@ fn page(app: i32, frame: Option<Rect>) -> Option<Found> {
 }
 
 fn window(app: &Ref) -> Option<Ref> {
+    let late = mac::late();
     let focused = app.get("AXFocusedWindow").and_then(Ref::element);
-    focused.or_else(|| app.get("AXWindows")?.list().into_iter().next()?.element())
+    if focused.is_some() || mac::late() > late {
+        return focused;
+    }
+    app.get("AXWindows")?.list().into_iter().next()?.element()
 }
 
 fn web_page(window: &Ref) -> Option<Ref> {
