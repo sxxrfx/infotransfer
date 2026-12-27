@@ -1,7 +1,9 @@
 //! Finding the text: a selection, a paragraph under the pointer, a picture, a copy.
 
 use super::*;
+use crate::eyes::{NOTHING, PASSWORD};
 use crate::mac::{FLAGS, OPTION};
+use crate::sim::apps::SHY;
 
 fn text_after_tap() -> String {
     run("stop");
@@ -121,8 +123,125 @@ fn passwords_are_never_read_and_nothing_is_said_about_empty_places() {
 fn an_app_that_must_be_asked_to_speak_is_asked() {
     on_a_mac(|| {
         open();
-        show_editor(LONG, "bridge was closed").is_shy.set(true);
+        show_editor(LONG, "bridge was closed").speaks.set(SHY);
         assert_eq!(text_after_tap(), "bridge was closed");
+    });
+}
+
+/// What one tap leads to, and after how many seconds.
+fn tap_and_wait() -> (String, f64) {
+    let start = fibers::now();
+    let text = text_after_tap();
+    (text, (fibers::now() - start) as f64 / 1e9)
+}
+
+#[test]
+fn an_app_on_a_busy_mac_gets_more_time_and_is_read_the_moment_it_answers() {
+    on_a_mac(|| {
+        open();
+        mac(|m| m.sight.seen = None);
+        for busy in [0.1, 0.4, 0.9] {
+            for speaks_up in [false, true] {
+                mac(|m| (m.apps.clear(), m.pointer = [790.0, 590.0]));
+                let app = show_editor(LONG, "bridge was closed");
+                // It does not answer at all, or it has nothing to say yet.
+                if speaks_up {
+                    app.speaks.set(SHY);
+                    app.wakes.set((busy * 1e9) as u64);
+                } else {
+                    // The words under the pointer do not come instead of the selection.
+                    point_at(&app, "winter");
+                    app.delay.set(10_000_000_000);
+                    let app = app.clone();
+                    fibers::later(fibers::now() + (busy * 1e9) as u64, move || app.delay.set(100_000));
+                }
+                let (text, took) = tap_and_wait();
+                assert_eq!(text, "bridge was closed", "busy for {busy} s");
+                // One question may be on its way, and then the reading begins.
+                assert!(took < busy + 0.5, "{took} s after being busy for {busy} s");
+            }
+        }
+    });
+}
+
+#[test]
+fn an_app_that_answers_is_not_asked_twice_and_one_that_hangs_not_for_long() {
+    on_a_mac(|| {
+        open();
+        mac(|m| m.sight.seen = None);
+        let app = show_editor("", "");
+        let named = || {
+            let start = fibers::now();
+            assert_eq!(ask(json!({ "do": "read-selection", "pid": app.id }))["error"], NOTHING);
+            (fibers::now() - start) as f64 / 1e9
+        };
+        assert!(named() < 0.1, "it said at once that nothing is selected");
+        assert!(tap_and_wait().1 < 0.4);
+        app.delay.set(10_000_000_000);
+        let took = named();
+        assert!((0.9..1.5).contains(&took), "{took}");
+        // The same words come for an app that never says anything, once it had its time.
+        app.delay.set(100_000);
+        app.speaks.set(SHY);
+        app.wakes.set(SHY / 2);
+        let took = named();
+        assert!((1.1..1.4).contains(&took), "{took}");
+        assert!(named() < 0.1, "it had its time already");
+    });
+}
+
+#[test]
+fn a_paragraph_does_not_wait_for_an_app_that_says_nothing() {
+    on_a_mac(|| {
+        open();
+        let app = show_page("");
+        app.speaks.set(SHY);
+        app.wakes.set(SHY / 2);
+        point_at(&app, "park");
+        let (text, took) = tap_and_wait();
+        assert_eq!(text, PARAGRAPH);
+        assert!(took < 0.6, "{took}");
+    });
+}
+
+/// The answer that this is a password may be the one that comes too late.
+#[test]
+fn a_password_in_a_busy_app_is_not_read_either() {
+    on_a_mac(|| {
+        open();
+        for busy in 0..40 {
+            mac(|m| m.apps.clear());
+            let field = Part { role: "AXTextField", detail: "AXSecureTextField", text: Some("hunter two".into()), ..Part::default() };
+            let app = show(vec![field], "AXTextField", "hunter two");
+            app.delay.set(20_000_000);
+            for (after, delay) in [(busy * 5_000_000, 10_000_000_000), (600_000_000, 20_000_000)] {
+                let app = app.clone();
+                fibers::later(fibers::now() + after, move || app.delay.set(delay));
+            }
+            assert_eq!(text_after_tap(), PASSWORD);
+            run("stop");
+        }
+        assert_eq!(words(), "");
+    });
+}
+
+#[test]
+fn escape_and_a_newer_tap_do_not_wait_for_a_busy_app() {
+    on_a_mac(|| {
+        open();
+        show_editor(LONG, LONG).delay.set(10_000_000_000);
+        tap();
+        wait(0.3);
+        run("stop");
+        assert_silent(3.0);
+        assert!(state()["notice"].is_null(), "nobody waits for that answer any more");
+        tap();
+        wait(0.3);
+        mac(|m| m.apps.clear());
+        show_editor("Quick words", "Quick words");
+        let (text, took) = tap_and_wait();
+        assert_eq!(text, "Quick words");
+        assert!(took < 1.0, "{took}");
     });
 }
 

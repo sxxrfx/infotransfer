@@ -9,7 +9,7 @@ did and saw is in target/proof: log.txt and the pictures. Text in a box on the s
 would have to be on something that the user sees.
 """
 
-import ctypes, json, os, plistlib, re, shutil, signal, socket, subprocess, sys, tempfile, time
+import contextlib, ctypes, json, os, plistlib, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -488,37 +488,74 @@ def untouched():
     return system.CGEventSourceSecondsSinceLastEventType(ctypes.c_int32(1), ctypes.c_uint32(0xFFFFFFFF))
 
 
-def keys():
-    """This copy takes the keys of the Mac for a moment, so nobody may be typing. Without a window program there is nothing to see."""
-    end = time.monotonic() + 30
-    while untouched() < 5:
+def nobody_is_there():
+    """Waits until nobody has touched the Mac for two minutes."""
+    if untouched() < 120:
+        print("Somebody is using the Mac. This goes on once nobody has touched it for two minutes.", flush=True)
+    end = time.monotonic() + 1800
+    while untouched() < 120:
         if time.monotonic() > end:
-            raise Failed("somebody is using the Mac, so its keys cannot be taken; run it again later")
-        time.sleep(0.1)
+            raise Failed("somebody kept using the Mac for half an hour, so its keys could not be taken; run it again later")
+        time.sleep(0.5)
+
+
+@contextlib.contextmanager
+def until_somebody_comes(core):
+    """Ends this app the moment somebody touches the Mac, and macOS then gives all keys back at once."""
+    start, over, came = time.monotonic(), threading.Event(), threading.Event()
+
+    def watch():
+        while not over.wait(0.01):
+            if untouched() < time.monotonic() - start:
+                came.set()
+                core.kill()
+                return
+
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    try:
+        yield came
+    finally:
+        over.set()
+        watcher.join()
+
+
+def keys():
+    """This copy takes Escape for a moment, so nobody may be at the Mac. Without a window program there is nothing to see."""
     inside = PROOF / "alone/Contents"
     (inside / "MacOS").mkdir(parents=True)
     (inside / "Resources").symlink_to(APP / "Contents/Resources")
     shutil.copy(CORE, inside / "MacOS")
     copy = Copy("d", {"welcomed": True}, INFOTRANSFER_UNSEEN="0")
-
-    def heard():
-        count, taps = ctypes.c_uint32(), (Tap * 256)()
-        ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics").CGGetEventTapList(256, taps, ctypes.byref(count))
-        names = {10: "keys", 1: "clicks", 12: "reading key"}
-        return sorted(name for tap in taps[: count.value] if tap.owner == copy.core.pid and tap.on for kind, name in names.items() if tap.events >> kind & 1)
-
-    copy.open(inside / "MacOS/InfoTransfer")
-    try:
-        before = heard()
-        copy.ask("read", text=SECOND)
-        copy.ask("wait", **{"for": "reading"})
-        during = heard()
-        copy.ask("stop")
-        time.sleep(0.1)
-        after = heard()
-    finally:
-        copy.quit()
+    while True:
+        nobody_is_there()
+        copy.open(inside / "MacOS/InfoTransfer")
+        with until_somebody_comes(copy.core) as came:
+            try:
+                before = heard_by(copy)
+                copy.ask("read", text=SECOND)
+                copy.ask("wait", **{"for": "reading"})
+                during = heard_by(copy)
+                copy.ask("stop")
+                time.sleep(0.1)
+                after = heard_by(copy)
+                if not came.is_set():
+                    break
+            except Failed:
+                if not came.is_set():
+                    raise
+            finally:
+                copy.quit()
+        log("somebody came back, so the keys were let go")
     proves("escape-real", before == after == ["reading key"] and during == ["clicks", "keys", "reading key"], f"macOS passes it {before} while waiting, {during} while reading and {after} afterwards")
+
+
+def heard_by(copy):
+    """What macOS passes to a copy, as macOS tells it."""
+    count, taps = ctypes.c_uint32(), (Tap * 256)()
+    ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics").CGGetEventTapList(256, taps, ctypes.byref(count))
+    names = {10: "keys", 1: "clicks", 12: "reading key"}
+    return sorted(name for tap in taps[: count.value] if tap.owner == copy.core.pid and tap.on for kind, name in names.items() if tap.events >> kind & 1)
 
 
 # MARK: All of it

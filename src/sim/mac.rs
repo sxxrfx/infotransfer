@@ -26,6 +26,9 @@ pub fn ask_to_see_screen() {
 }
 pub fn meet_the_screen() {}
 pub fn set_patience(_: f32) {}
+pub fn late() -> u32 {
+    mac(|m| m.late)
+}
 pub fn sign_in() {}
 pub fn pointer() -> Point {
     mac(|m| m.pointer)

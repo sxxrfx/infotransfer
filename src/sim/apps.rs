@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 pub const WIDE: f64 = 10.0;
 pub const HIGH: f64 = 20.0;
+pub const SHY: u64 = u64::MAX;
 
 /// One element of a window.
 #[derive(Default)]
@@ -29,8 +30,10 @@ pub struct App {
     pub focus: Option<usize>,
     /// What is selected in the element with the focus.
     pub selected: Range<usize>,
-    /// It says nothing until it is asked to speak.
-    pub is_shy: Cell<bool>,
+    /// It says nothing before this time. `SHY` is for one that must be asked to speak.
+    pub speaks: Cell<u64>,
+    /// How long it takes to speak once it is asked, in nanoseconds.
+    pub wakes: Cell<u64>,
     /// How long one answer takes, in nanoseconds.
     pub delay: Cell<u64>,
     pub scrolled: Cell<f64>,
@@ -56,13 +59,30 @@ impl App {
         spread(window, 0, &mut all);
         let id = mac(Mac::number);
         let focus = all.iter().position(|(part, _)| focus(part));
-        let mut app = App { id, frame, all, focus, selected: 0..0, is_shy: Cell::new(false), delay: Cell::new(100_000), scrolled: Cell::new(0.0) };
+        let mut app = App { id, frame, all, focus, selected: 0..0, speaks: Cell::new(0), wakes: Cell::new(0), delay: Cell::new(100_000), scrolled: Cell::new(0.0) };
         let text = focus.map(|at| app.text(at)).unwrap_or_default();
         if let Some(at) = String::from_utf16_lossy(&text).find(selected).filter(|_| !selected.is_empty()) {
             let start = String::from_utf16_lossy(&text)[..at].encode_utf16().count();
             app.selected = start..start + units(selected).len();
         }
         app
+    }
+
+    /// Takes as long as this app needs for an answer, and says whether that was in time.
+    /// An app that is no longer busy answers what it was asked meanwhile.
+    fn answers(&self) -> bool {
+        const PATIENCE: u64 = 250_000_000;
+        let start = fibers::now();
+        loop {
+            let left = (start + self.delay.get().min(PATIENCE)).saturating_sub(fibers::now());
+            if left == 0 {
+                break;
+            }
+            fibers::sleep(left.min(10_000_000));
+        }
+        let in_time = self.delay.get() <= PATIENCE;
+        mac(|m| m.late += u32::from(!in_time));
+        in_time
     }
 
     fn is_web(&self, at: usize) -> bool {
@@ -201,10 +221,8 @@ impl Ref {
 
     /// Asks an app, which answers after its delay, or not at all if that takes too long.
     fn question<T>(&self, answer: impl FnOnce(&Rc<App>) -> Option<T>) -> Option<T> {
-        const PATIENCE: u64 = 250_000_000;
         let app = mac(|m| m.apps.iter().find(|app| app.id == self.owner()).cloned())?;
-        fibers::sleep(app.delay.get().min(PATIENCE));
-        (app.delay.get() <= PATIENCE).then(|| answer(&app))?
+        app.answers().then(|| answer(&app))?
     }
 
     fn value(&self, app: &App, name: &str) -> Option<Ref> {
@@ -228,7 +246,7 @@ impl Ref {
             };
         };
         match name {
-            _ if app.is_shy.get() => None,
+            _ if fibers::now() < app.speaks.get() => None,
             "AXFocusedUIElement" => app.focus.map(part),
             "AXFocusedWindow" => Some(part(0)),
             "AXWindows" => Some(Ref::List(vec![part(0)])),
@@ -272,7 +290,7 @@ impl Ref {
     }
     pub fn hit(place: Point, only: Option<i32>) -> Option<Ref> {
         let app = mac(|m| m.apps.iter().find(|app| only.map_or(app.frame.holds(place), |only| app.id == only)).cloned())?;
-        fibers::sleep(app.delay.get().min(250_000_000));
+        app.answers().then_some(())?;
         let inside = |i: &usize| app.frame_of(*i).holds(place);
         (0..app.all.len()).rfind(inside).map(|i| Ref::Element(app.id, i))
     }

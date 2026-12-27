@@ -42,6 +42,8 @@ pub struct Mac {
     pub pointer: Point,
     /// The front one first.
     pub apps: Vec<Rc<apps::App>>,
+    /// How many questions the apps did not answer in time.
+    pub late: u32,
     pub watchers: Vec<Watcher>,
     wished: Option<fn(Wish)>,
     announced: Vec<(String, fn())>,
@@ -113,7 +115,8 @@ impl Mac {
     }
     fn speak_up(&mut self, id: i32) -> bool {
         // Chromium's apps say that they do not know this, and do it.
-        self.apps.iter().filter(|app| app.id == id).for_each(|app| app.is_shy.set(false));
+        let app = self.apps.iter().find(|app| app.id == id);
+        app.inspect(|app| app.speaks.set(app.speaks.get().min(fibers::now() + app.wakes.get())));
         false
     }
 }
