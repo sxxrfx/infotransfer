@@ -19,16 +19,19 @@ once() {
   "$@"
 }
 # Fails when anything stood in front of the user.
-hidden=""
+hidden="" swift=""
 ! have in-front || hidden="in-front --"
 
-core="--on src --on heart --on data --on tests/line --on Cargo.toml --on Cargo.lock --on rust-toolchain.toml --on .cargo"
+core="--on src --on heart --on data --on tests/line --on Cargo.toml --on Cargo.lock --on rust-toolchain.toml --on .cargo --env USERS --env SEED --env TRIES"
+# Which Swift there is.
+tools=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/SDKSettings.json
+[ ! -f $tools ] || swift="--on $tools"
 models=.claude/skills/verify-order-of-events
 part() {
   case $1 in
     core) once --quick $core -- cargo test --workspace --lib --quiet ;;
-    windows) once --quick --on app --on tests/windows --on tests/line -- $hidden sh tests/windows/run.sh ;;
-    app) once --quick $core --on app --on NOTICE --on tests/app.py --on tests/page.swift --on docs/PROMISES.md -- $hidden sh -c 'sh app/build.sh quick && python3 tests/app.py' ;;
+    windows) once --quick $swift --on app --on tests/windows --on tests/line -- $hidden sh tests/windows/run.sh ;;
+    app) once --quick $core $swift --on app --on NOTICE --on tests/app.py --on tests/page.swift --on docs/PROMISES.md -- $hidden sh -c 'sh app/build.sh quick && python3 tests/app.py' ;;
     order) once --heavy --on $models/Reading.tla --on $models/Reading.cfg --on $models/Copies.tla --on $models/Copies.cfg --on $models/check.sh -- sh $models/check.sh ;;
     *) echo "There is no part called $1."; return 2 ;;
   esac
