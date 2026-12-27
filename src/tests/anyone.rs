@@ -207,7 +207,7 @@ fn the_same_seed_does_the_same_again() {
 #[test]
 fn the_rules_hold_for_anyone() {
     let read = |name: &str| std::env::var(name).ok().and_then(|n| n.parse::<u64>().ok());
-    let (first, count) = read("SEED").map_or((0, read("USERS").unwrap_or(100)), |user| (user, 1));
+    let (first, count) = read("SEED").map_or((0, read("USERS").unwrap_or(130)), |user| (user, 1));
     let next = std::sync::atomic::AtomicU64::new(first);
     std::thread::scope(|all| {
         for _ in 0..6.min(count) {
